@@ -12,7 +12,7 @@
 
 namespace AppInfo {
 extern const char* const VERSION_NUMBER;   // "0.0.67"
-extern const char* const VERSION_STRING;   // "Cricket IRC Client v.0.0.67 (Haiku Qt)"
+extern const char* const VERSION_STRING;   // "Cricket IRC Client v.0.0.67 (Haiku 64-bit, Qt)"
 }
 
 // Per-server profile. Field names in the JSON file match the Haiku build so a
@@ -93,7 +93,7 @@ struct Config {
     bool dccForcePassive = false;    // always offer with passive DCC
 
     // Quit reason with the version suffix always appended, e.g.
-    // "bye [Cricket IRC Client v.0.0.67 (Haiku Qt)]". Uses quitMessage when reason is empty.
+    // "bye [Cricket IRC Client v.0.0.67 (Haiku 64-bit, Qt)]". Uses quitMessage when reason is empty.
     QString fullQuitMessage(const QString& reason = QString()) const;
 };
 

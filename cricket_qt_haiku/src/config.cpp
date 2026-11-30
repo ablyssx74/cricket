@@ -12,9 +12,22 @@
 #include <QRandomGenerator>
 #include <QStandardPaths>
 
+#include <cstdio>
+#include <unistd.h>
+
 namespace AppInfo {
 const char* const VERSION_NUMBER = CRICKET_VERSION;
-const char* const VERSION_STRING = "Cricket IRC Client v." CRICKET_VERSION " (Haiku Qt)";
+
+// "Cricket IRC Client v.X.Y.Z (Haiku 64-bit, Qt)": the system it runs on, which only RenkuOS's own data folder tells apart
+// (its uname says Haiku too), and whether this is the 64-bit or the 32-bit program.
+static const char* buildVersionString()
+{
+    static char text[96];
+    snprintf(text, sizeof(text), "Cricket IRC Client v." CRICKET_VERSION " (%s %s, Qt)",
+        access("/boot/system/data/renkuos", F_OK) == 0 ? "RenkuOS" : "Haiku", sizeof(void*) == 8 ? "64-bit" : "32-bit");
+    return text;
+}
+const char* const VERSION_STRING = buildVersionString();
 }
 
 Config cfg;
