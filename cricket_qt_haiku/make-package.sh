@@ -19,9 +19,19 @@ cp build/cricket build/cricket_qt
 xres -o build/cricket_qt build/cricket_qt.rsrc
 mimeset -f build/cricket_qt
 
+# the download window for a newer version (a program of Haiku's own kit, not Qt)
+case "$(uname -m)" in BePC) helper_cxx=g++-x86;; *) helper_cxx=g++;; esac
+$helper_cxx -std=c++17 -O2 -Wall -I../compat -I/boot/system/develop/headers/private/interface \
+	-I/boot/system/develop/headers/private/shared -o build/cricketUpdateHelper ../update_helper.cpp -lbe -lshared -lcurl
+rc -o build/update_helper.rsrc ../update_helper.rdef
+xres -o build/cricketUpdateHelper build/update_helper.rsrc
+mimeset -f build/cricketUpdateHelper
+
 rm -rf "$out"
 mkdir -p "$out/apps" "$out/bin" "$out/data/deskbar/menu/Applications" "$out/data/documentation/packages/cricket_qt"
 cp build/cricket_qt "$out/apps/cricket_qt"
+mkdir -p "$out/data/cricket_qt"
+cp build/cricketUpdateHelper "$out/data/cricket_qt/cricketUpdateHelper"
 ln -s ../apps/cricket_qt "$out/bin/cricket_qt"
 ln -s ../../../../apps/cricket_qt "$out/data/deskbar/menu/Applications/cricket_qt"
 cp ../LICENSE "$out/data/documentation/packages/cricket_qt/LICENSE"

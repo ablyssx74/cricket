@@ -78,6 +78,8 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <image.h>
 #include <vector>
 
 
@@ -1799,6 +1801,56 @@ GeminiTranslationService* gTranslatorService = nullptr;
 // =============================================================================
 // NATIVE ASYNCHRONOUS UPDATE ENGINE IMPLEMENTATION (CURL ENGINE PASS)
 // =============================================================================
+// The download window for a newer version: cricketUpdateHelper, next to this program (a build that is not installed) or among
+// the installed data; run as a copy from the cache folder, as the installed one is replaced along with the rest of the package.
+// false: it could not be started.
+static bool StartUpdateHelper(const char* newVersion, const char* package) {
+    BString helper;
+    const directory_which places[] = { B_USER_DATA_DIRECTORY, B_SYSTEM_DATA_DIRECTORY };
+    image_info image;
+    int32 cookie = 0;
+    while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
+        if (image.type != B_APP_IMAGE)
+            continue;
+        BPath own(image.name), folder;
+        if (own.GetParent(&folder) == B_OK && folder.Append("cricketUpdateHelper") == B_OK && BEntry(folder.Path()).Exists())
+            helper = folder.Path();
+        break;
+    }
+    for (directory_which which : places) {
+        BPath path;
+        if (helper.Length() == 0 && find_directory(which, &path) == B_OK && path.Append("cricket/cricketUpdateHelper") == B_OK
+            && BEntry(path.Path()).Exists())
+            helper = path.Path();
+    }
+    BPath cache;
+    if (helper.Length() == 0 || find_directory(B_USER_CACHE_DIRECTORY, &cache) != B_OK || cache.Append("cricket") != B_OK
+        || create_directory(cache.Path(), 0755) != B_OK || cache.Append("cricketUpdateHelper") != B_OK
+        || helper.FindFirst('\'') >= 0 || strchr(cache.Path(), '\'') != nullptr)
+        return false;
+    // (an earlier one may still be open: then the copy fails, and that one is the window the user sees)
+    BString copy("cp -a '");
+    copy << helper << "' '" << cache.Path() << "' 2>/dev/null";
+    system(copy.String());
+    if (!BEntry(cache.Path()).Exists())
+        return false;
+    const pid_t child = fork();
+    if (child < 0)
+        return false;
+    if (child == 0) {
+        // on its own: it outlives Cricket, and holds none of its sockets
+        setsid();
+        const int nothing = open("/dev/null", O_RDWR);
+        for (int fd = 0; fd < 3; fd++)
+            dup2(nothing, fd);
+        for (int fd = 3; fd < 1024; fd++)
+            close(fd);
+        execl(cache.Path(), cache.Path(), newVersion, CRICKET_VERSION, package, (char*)NULL);
+        _exit(127);
+    }
+    return true;
+}
+
 static int32 BackgroundUpdateChecker(void* data) {
     // Wait a brief 5 seconds after application boot to allow UI rendering to finalize completely
     snooze(5000000); 
@@ -1875,6 +1927,10 @@ static int32 BackgroundUpdateChecker(void* data) {
                 return B_OK; // Break out cleanly and silently without throwing the alert box!
             }
             // =========================================================================
+
+            // The window that downloads it, checks the checksum and installs it; where that cannot be started, the banner
+            if (StartUpdateHelper(remoteVersionStr.String(), "cricket"))
+                return B_OK;
 
             // Native Haiku desktop notification banner toast window dispatch engine
             BNotification updateAlert(B_INFORMATION_NOTIFICATION);

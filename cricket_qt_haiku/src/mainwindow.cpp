@@ -33,6 +33,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QFileInfo>
+#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
@@ -166,6 +168,38 @@ protected:
     }
 };
 
+#ifdef __HAIKU__
+// The download window for a newer version (cricketUpdateHelper): next to this program (a build that is not installed) or among
+// the installed data; run as a copy from the cache folder, as the installed one is replaced along with the rest of the package.
+// false: it could not be started.
+static bool startUpdateHelper(const QString& version)
+{
+    const QString home = QDir::homePath();
+    const QStringList places = { QCoreApplication::applicationDirPath() + "/cricketUpdateHelper",
+        home + "/config/data/cricket_qt/cricketUpdateHelper", "/boot/system/data/cricket_qt/cricketUpdateHelper" };
+    QString helper;
+    for (const QString& place : places) {
+        if (QFileInfo::exists(place)) {
+            helper = place;
+            break;
+        }
+    }
+    if (helper.isEmpty())
+        return false;
+    const QString folder = home + "/config/cache/cricket";
+    QDir().mkpath(folder);
+    const QString copy = folder + "/cricketUpdateHelper";
+    // (an earlier one may still be open: then the copy fails, and that one is the window the user sees)
+    QFile::remove(copy);
+    QFile::copy(helper, copy);
+    if (!QFileInfo::exists(copy))
+        return false;
+    QFile::setPermissions(copy, QFile::permissions(copy) | QFileDevice::ExeOwner | QFileDevice::ExeGroup
+        | QFileDevice::ExeOther | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    return QProcess::startDetached(copy, { version, QString::fromLatin1(AppInfo::VERSION_NUMBER), "cricket_qt" });
+}
+#endif
+
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
     setWindowTitle("Cricket");
@@ -196,6 +230,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         QString text = tr("A newer version of Cricket is available! (%1)").arg(version);
         if (!fSessions.isEmpty())
             printStatus(fSessions.first(), "--- " + text);
+#ifdef __HAIKU__
+        // the window that downloads it, checks the checksum and installs it; where that cannot be started, the notification
+        if (startUpdateHelper(version))
+            return;
+#endif
         // A desktop notification first; if no notification server answers,
         // show Cricket's own alert instead so the update is never missed.
         QPointer<MainWindow> self(this);
