@@ -497,6 +497,8 @@ struct SharedWallpaper {
         BPoint   pos;
         BSize    size;
         int32    dim = -1;
+        BPoint   frameAt;               // where the window was on the screen when the text view's background was made
+        bool     hasFrame = false;
     };
     Bar      bars[2];
     BBitmap* cache = nullptr;           // the picture scaled to the canvas and dimmed, ready to copy
@@ -726,7 +728,7 @@ static bool WallpaperCacheCurrent() {
     return gWall.cacheSource == gWall.source && gWall.cacheW == w && gWall.cacheH == h;
 }
 
-static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos) {
+static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos, const BPoint* frameAt = nullptr) {
     if (!WallpaperActive()) return false;
     int32 w, h;
     WallpaperCanvasSize(w, h);
@@ -740,7 +742,9 @@ static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos) {
     const float sx = (float)gWall.cacheW / w;
     const float sy = (float)gWall.cacheH / h;
     // (the Desktop's picture: a place of the window is the place on the screen it lies at, window corner and all)
-    const BPoint origin = gWall.capture ? BPoint(-gWall.canvas->Window()->Frame().left, -gWall.canvas->Window()->Frame().top)
+    // (frameAt: the window's place a text view's background was made for, so that what is drawn round it fits it)
+    const BPoint origin = gWall.capture ? (frameAt != nullptr ? BPoint(-frameAt->x, -frameAt->y)
+            : BPoint(-gWall.canvas->Window()->Frame().left, -gWall.canvas->Window()->Frame().top))
         : ViewWindowPos(gWall.canvas, BPoint(0, 0));
     BRect source((windowPos.x - origin.x) * sx, (windowPos.y - origin.y) * sy, 0, 0);
     source.right = source.left + dest.Width() * sx;
@@ -2662,6 +2666,29 @@ static void SyncBarBackdrop(BTextControl* control) {
     if (bar->serial == gWall.serial && bar->dim == gWall.dim && bar->pos == pos && bar->size == size)
         return;
 
+    // The Desktop's picture is the size of the screen and is shown as it is: the picture itself is the view's background, only
+    // where it lies changes when the window is moved (nothing is made anew, so a drag stays smooth)
+    if (gWall.capture && WallpaperActive()) {
+        int32 pw, ph;
+        WallpaperCanvasSize(pw, ph);
+        const rgb_color doc = ui_color(B_DOCUMENT_BACKGROUND_COLOR);
+        const bool light = (0.2126f * doc.red + 0.7152f * doc.green + 0.0722f * doc.blue) > 128.0f;
+        BBitmap* picture = pw >= 2 && ph >= 2 ? WallpaperPicture(pw, ph, light) : nullptr;
+        BWindow* window = control->Window();
+        if (picture != nullptr && window != nullptr) {
+            const BPoint at(pos.x + window->Frame().left, pos.y + window->Frame().top);   // the view's corner, on the screen
+            const BRect where(bounds.left - at.x, bounds.top - at.y, bounds.left - at.x + picture->Bounds().Width(),
+                bounds.top - at.y + picture->Bounds().Height());
+            text->SetViewBitmap(picture, picture->Bounds(), where, B_FOLLOW_LEFT | B_FOLLOW_TOP, 0);
+            bar->serial = gWall.serial; bar->dim = gWall.dim;
+            bar->pos = pos; bar->size = size;
+            bar->frameAt = window->Frame().LeftTop(); bar->hasFrame = true;
+            text->Invalidate();
+            control->Invalidate();   // (the margin round the text view is drawn again to fit it)
+            return;
+        }
+    }
+
     BRect r(0, 0, ceilf(bounds.Width()), ceilf(bounds.Height()));
     BBitmap* part = new BBitmap(r, B_RGB32, true);
     if (part->InitCheck() == B_OK && part->Lock()) {
@@ -2693,8 +2720,11 @@ public:
             BTextControl::Draw(updateRect);
             return;
         }
-        if ((this != gWall.bars[0].control && this != gWall.bars[1].control)
-                || !DrawWallpaperPart(this, updateRect, ViewWindowPos(this, updateRect.LeftTop()))) {
+        const SharedWallpaper::Bar* bar = this == gWall.bars[0].control ? &gWall.bars[0]
+            : (this == gWall.bars[1].control ? &gWall.bars[1] : nullptr);
+        if (bar == nullptr
+                || !DrawWallpaperPart(this, updateRect, ViewWindowPos(this, updateRect.LeftTop()),
+                    gWall.capture && bar->hasFrame ? &bar->frameAt : nullptr)) {
             SetHighColor(ui_color(B_DOCUMENT_BACKGROUND_COLOR));
             FillRect(updateRect);
         } else {
@@ -8825,6 +8855,7 @@ SpellPopup* fSpellPopup = nullptr;
     window_look fSavedLook = B_DOCUMENT_WINDOW_LOOK;
     BMessageRunner* fWallpaperRunner = nullptr;
     BMessageRunner* fDesktopRunner = nullptr;          // every second: has the Desktop's wallpaper changed?
+    BMessageRunner* fMoveSettle = nullptr;             // once, a moment after the window stopped moving
     std::map<std::string, time_t> fWallpaperLast;     // server name -> when its picture was asked for last
     std::set<std::string> fWallpaperBusy;             // server names a picture is being got for
 public:
@@ -8832,6 +8863,11 @@ public:
     virtual void FrameMoved(BPoint origin) override {
         BWindow::FrameMoved(origin);
         WallpaperMoved();
+        // the last steps of a drag can reach the bars' text views out of order and leave a piece of the old picture:
+        // everything is made anew once more when the window has been still for a moment
+        delete fMoveSettle;
+        BMessage settle('wpms');
+        fMoveSettle = new BMessageRunner(BMessenger(this), &settle, 150000, 1);
     }
 
     // --- Restore flexible window border decoration masks ---
@@ -9214,6 +9250,8 @@ public:
         fWallpaperRunner = nullptr;
         delete fDesktopRunner;
         fDesktopRunner = nullptr;
+        delete fMoveSettle;
+        fMoveSettle = nullptr;
         gWall.canvas = nullptr;
         gWall.below = nullptr;
         gWall.panes[0] = gWall.panes[1] = nullptr;
@@ -15823,6 +15861,12 @@ public:
         for (size_t i = 0; i < fRoundFrames.size(); i++) fRoundFrames[i]->Invalidate();
         break;
       }
+
+      case 'wpms':
+        delete fMoveSettle;
+        fMoveSettle = nullptr;
+        WallpaperMoved();
+        break;
 
       case 'dkpl':
         if (gWall.capture && fCustomChatLog != nullptr)
