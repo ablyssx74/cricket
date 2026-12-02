@@ -6,6 +6,7 @@
 #include <aspell.h>
 #include "icons.h"
 #include "wallpaper.h"
+#include "desktopwall.h"
 #include "dcc.h"
 #include "nlohmann/json.hpp"
 #include <Alert.h>
@@ -397,6 +398,7 @@ struct ServerConfig {
     std::string backgroundImagePath; 
     int32 backgroundOpacity;     
     bool wallpaperShow = true;                                  // off: the picture is kept but not shown
+    bool wallpaperCapture = false;                              // show the Desktop's own wallpaper, in its place on the screen
     bool wallpaperOn = false;                                   // change the picture now and then
     std::vector<std::string> wallpaperSources = {"folders"};    // any of: folders, bing, wikimedia, wallhaven, picsum, artic
     std::vector<std::string> wallpaperFolders;
@@ -502,6 +504,7 @@ struct SharedWallpaper {
     int32    cacheW = 0, cacheH = 0, cacheDim = -1;
     bool     cacheLight = false;
     bool     resizing = false;          // the window is being resized: the picture of the old size is stretched
+    bool     capture = false;           // the picture is the Desktop's, as big as the screen: each part is cut from where it is on the screen
     uint32   serial = 0;                // changes with every new cache
     int      textMode = 0;              // 0: the text has the theme's colors; 1: the picture is light but the theme's text is
                                         // light: the text is dark; -1: the picture is dark but the theme's text is dark: light
@@ -615,6 +618,10 @@ static void WallpaperChanged() {
 }
 
 static BBitmap* WallpaperPicture(int32 w, int32 h, bool light) {
+    if (gWall.capture && gWall.source != nullptr) {
+        w = (int32)gWall.source->Bounds().Width() + 1;
+        h = (int32)gWall.source->Bounds().Height() + 1;
+    }
     if (gWall.cache != nullptr && gWall.cacheSource == gWall.source && gWall.cacheDim == gWall.dim
             && gWall.cacheLight == light && ((gWall.cacheW == w && gWall.cacheH == h) || gWall.resizing))
         return gWall.cache;
@@ -696,6 +703,12 @@ static BBitmap* WallpaperPicture(int32 w, int32 h, bool light) {
 // dest's corner. False if there is no picture (the caller paints its own background then).
 // The size of the area the picture covers
 static void WallpaperCanvasSize(int32& w, int32& h) {
+    if (gWall.capture && gWall.source != nullptr) {
+        // (the Desktop's picture is the size of the screen, shown as it is)
+        w = (int32)gWall.source->Bounds().Width() + 1;
+        h = (int32)gWall.source->Bounds().Height() + 1;
+        return;
+    }
     BRect canvasBounds = gWall.canvas->Bounds();
     if (gWall.below != nullptr && gWall.below->Window() != nullptr)
         canvasBounds.bottom = gWall.below->ConvertToScreen(BPoint(0, gWall.below->Bounds().bottom)).y
@@ -726,7 +739,9 @@ static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos) {
     // (the picture of the old size is stretched while the window is resized)
     const float sx = (float)gWall.cacheW / w;
     const float sy = (float)gWall.cacheH / h;
-    const BPoint origin = ViewWindowPos(gWall.canvas, BPoint(0, 0));
+    // (the Desktop's picture: a place of the window is the place on the screen it lies at, window corner and all)
+    const BPoint origin = gWall.capture ? BPoint(-gWall.canvas->Window()->Frame().left, -gWall.canvas->Window()->Frame().top)
+        : ViewWindowPos(gWall.canvas, BPoint(0, 0));
     BRect source((windowPos.x - origin.x) * sx, (windowPos.y - origin.y) * sy, 0, 0);
     source.right = source.left + dest.Width() * sx;
     source.bottom = source.top + dest.Height() * sy;
@@ -742,6 +757,32 @@ static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos) {
     target->SetDrawingMode(B_OP_COPY);
     target->DrawBitmap(picture, inside, dest);
     return true;
+}
+
+static void SyncBarBackdrop(BTextControl* control);
+
+static void InvalidateTree(BView* view) {
+    view->Invalidate();
+    for (int32 i = 0; i < view->CountChildren(); i++)
+        InvalidateTree(view->ChildAt(i));
+}
+
+// The window was moved: the Desktop's picture behind it is another part of the screen's, so everything that shows it is drawn
+// again, with the bars' backgrounds made anew
+static void WallpaperMoved() {
+    if (!gWall.capture || gWall.canvas == nullptr || gWall.canvas->Window() == nullptr) return;
+    gWall.serial++;
+    for (int i = 0; i < 2; i++) gWall.bars[i].serial = 0;
+    // The topic bar and the input box keep the picture as a background of their text views, made when the control is drawn:
+    // that would show the place the window was at before, one step behind. It is made now, so that they are drawn right.
+    if (cfg.roundedEdges) {
+        for (int i = 0; i < 2; i++)
+            if (gWall.bars[i].control != nullptr) SyncBarBackdrop(gWall.bars[i].control);
+    }
+    // (a view that has children is not drawn again for the part they cover: every view in the window is told)
+    BView* top = gWall.canvas;
+    while (top->Parent() != nullptr) top = top->Parent();
+    InvalidateTree(top);
 }
 
 // The picture behind what a list draws (the part that is to be drawn over)
@@ -800,13 +841,18 @@ void ensure_config_dir() {
 }
 
 // The picture a profile shows: none when the profile has none, or when it is set not to show it
+// (capturing the Desktop's wallpaper is asked for with this in place of a file: the picture is the Desktop's, not a file of Cricket's)
+static const char* const kDesktopPicture = "desktop:";
+
 static const char* PictureToShow(const ServerConfig& srv) {
+    if (srv.wallpaperCapture) return kDesktopPicture;
     return (srv.wallpaperShow && !srv.backgroundImagePath.empty()) ? srv.backgroundImagePath.c_str() : nullptr;
 }
 
 // The wallpaper settings of a server profile from its JSON object (names as in the Linux and Qt versions)
 static void LoadWallpaperSettings(const json& s, ServerConfig& srv) {
     srv.wallpaperShow = s.value("wallpaper_show", true);
+    srv.wallpaperCapture = s.value("wallpaper_capture", false);
     srv.wallpaperOn = s.value("wallpaper_on", false);
     srv.wallpaperSources.clear();
     srv.wallpaperFolders.clear();
@@ -882,6 +928,7 @@ void save_config() {
         s["background_image"] = srv.backgroundImagePath;         
         s["bg_opacity"] = srv.backgroundOpacity; 
         s["wallpaper_show"] = srv.wallpaperShow;
+        s["wallpaper_capture"] = srv.wallpaperCapture;
         s["wallpaper_on"] = srv.wallpaperOn;
         s["wallpaper_sources"] = srv.wallpaperSources;
         s["wallpaper_folders"] = srv.wallpaperFolders;
@@ -976,6 +1023,7 @@ void save_config() {
         
         s["bg_opacity"] = srv.backgroundOpacity; 
         s["wallpaper_show"] = srv.wallpaperShow;
+        s["wallpaper_capture"] = srv.wallpaperCapture;
         s["wallpaper_on"] = srv.wallpaperOn;
         s["wallpaper_sources"] = srv.wallpaperSources;
         s["wallpaper_folders"] = srv.wallpaperFolders;
@@ -2720,6 +2768,7 @@ public:
     void RewrapNewestLines(bigtime_t budget);   // while the window is resized: the lines in view first, as many as fit the time
     void SetActiveChannel(BStringItem* activeNode);
     void SetBackgroundImage(const char* filePath);
+    void RefreshDesktopWallpaper();
     virtual BBitmap* BoxBackdrop(int32 width, int32 height) override;
     virtual void SetBoxMode(bool on) override;
     void SetBackgroundDimming(int32 level); 
@@ -2749,6 +2798,7 @@ private:
     BBitmap* fBackgroundBitmap;      // the picture (owned by fPictureCache)
     BString  fBackgroundPath;        // the file fBackgroundBitmap was read from
     std::map<std::string, BBitmap*> fPictureCache;   // pictures already read, by file
+    std::string fDesktopKey;                         // what the Desktop showed when its picture was made
     BBitmap* fBoxCache;              // the whole box (picture, outline, rounded corners), ready to copy
     int32    fBoxW, fBoxH, fBoxDim;
     bool     fBoxLight;
@@ -4653,7 +4703,19 @@ void CustomChatView::SetBackgroundImage(const char* filePath)
 
     if (!wanted.empty()) {
         auto it = fPictureCache.find(wanted);
-        if (it != fPictureCache.end()) {
+        if (wanted == kDesktopPicture) {
+            // the Desktop as it is now (taken again by RefreshDesktopWallpaper() when the Desktop changes)
+            BBitmap* desktop = it != fPictureCache.end() ? it->second : CricketDesktopWallpaper::Render();
+            if (desktop != nullptr) {
+                if (it == fPictureCache.end()) {
+                    fPictureCache[wanted] = desktop;
+                    fDesktopKey = CricketDesktopWallpaper::Key();
+                }
+                fBackgroundBitmap = desktop;
+            } else {
+                fBackgroundPath = "";    // not possible now: try again next time
+            }
+        } else if (it != fPictureCache.end()) {
             fBackgroundBitmap = it->second;
         } else {
             BBitmap* loaded = BTranslationUtils::GetBitmap(wanted.c_str());
@@ -4667,9 +4729,35 @@ void CustomChatView::SetBackgroundImage(const char* filePath)
     }
 
     gWall.source = fBackgroundBitmap;
+    gWall.capture = fBackgroundBitmap != nullptr && fBackgroundPath == BString(kDesktopPicture);
+    gWall.cacheSource = nullptr;
     WallpaperChanged();
     Invalidate();
     if (fBoxMode && Parent() != nullptr) Parent()->Invalidate();    // the bar shows part of it
+}
+
+// The Desktop's picture is made again when what the Desktop shows has changed (its picture or its placing, the colour behind
+// it, the workspace, the screen): the window shows the new one at once, as the dock of hDesktop does.
+void CustomChatView::RefreshDesktopWallpaper()
+{
+    if (fBackgroundPath != BString(kDesktopPicture) || fBackgroundBitmap == nullptr) return;
+    const std::string key = CricketDesktopWallpaper::Key();
+    if (key == fDesktopKey) return;
+    BBitmap* fresh = CricketDesktopWallpaper::Render();
+    if (fresh == nullptr) return;
+    fDesktopKey = key;
+    auto it = fPictureCache.find(kDesktopPicture);
+    BBitmap* old = it != fPictureCache.end() ? it->second : nullptr;
+    fPictureCache[kDesktopPicture] = fresh;
+    fBackgroundBitmap = fresh;
+    gWall.source = fresh;
+    gWall.cacheSource = nullptr;
+    delete old;
+    gWall.serial++;
+    for (int i = 0; i < 2; i++) gWall.bars[i].serial = 0;
+    WallpaperChanged();
+    Invalidate();
+    if (fBoxMode && Parent() != nullptr) Parent()->Invalidate();
 }
 
 void CustomChatView::SetBoxMode(bool on) {
@@ -5718,6 +5806,10 @@ public:
         fWpIntervalIndex = srv.wallpaperInterval;
         fWpShowCheck = new BCheckBox("wp_show", "Show the wallpaper", new BMessage('wpsh'));
         fWpShowCheck->SetValue(srv.wallpaperShow ? B_CONTROL_ON : B_CONTROL_OFF);
+        fWpCaptureCheck = new BCheckBox("wp_capture", "Capture desktop wallpaper", new BMessage('wpcp'));
+        fWpCaptureCheck->SetValue(srv.wallpaperCapture ? B_CONTROL_ON : B_CONTROL_OFF);
+        fWpCaptureCheck->SetToolTip("Shows the picture the Desktop has, where it lies on the screen, behind the panes, so that the window looks\n"
+            "see-through. It follows the window as it is moved, and changes when the Desktop's wallpaper does.");
         fWpOnCheck = new BCheckBox("wp_on", "Change the wallpaper automatically", nullptr);
         fWpOnCheck->SetValue(srv.wallpaperOn ? B_CONTROL_ON : B_CONTROL_OFF);
         {
@@ -5762,6 +5854,7 @@ public:
         fWpStatusView->SetExplicitMinSize(BSize(150, 38));
         UpdateWallpaperStatus();
         UpdateWallpaperSources(false);
+        UpdateWallpaperCapture();
 
         // --- Checkbox Options ---
         fAutoConnectCheck = new BCheckBox("autoconnect", "Automatically connect at startup", nullptr);
@@ -6353,6 +6446,7 @@ public:
             .End();
         BLayoutBuilder::Group<>(wallpaperTab, B_VERTICAL, 6)
             .SetInsets(10)
+            .Add(fWpCaptureCheck)
             .Add(fWpShowCheck)
             .Add(fWpOnCheck)
             .Add(wpSourceBox)
@@ -7181,6 +7275,11 @@ public:
                 PreviewWallpaper(false);
                 break;
 
+            case 'wpcp':
+                UpdateWallpaperCapture();
+                PreviewWallpaper(false);
+                break;
+
             case 'bgsl':
             case 'wpsh':
                 PreviewWallpaper(false);
@@ -7281,6 +7380,7 @@ public:
 	            srv.backgroundImagePath = fWpCurrentPicture;
 	            srv.backgroundOpacity = fBgOpacitySlider->Value(); 
 	            srv.wallpaperShow = (fWpShowCheck->Value() == B_CONTROL_ON);
+	            srv.wallpaperCapture = (fWpCaptureCheck->Value() == B_CONTROL_ON);
 	            srv.wallpaperOn = (fWpOnCheck->Value() == B_CONTROL_ON);
 	            srv.wallpaperSources = WallpaperSourceKeys();
 	            srv.wallpaperFolders.clear();
@@ -7471,6 +7571,7 @@ private:
 	// Wallpaper tab
 	BCheckBox*					fWpShowCheck = nullptr;
 	BCheckBox*					fWpOnCheck = nullptr;
+	BCheckBox*					fWpCaptureCheck = nullptr;
 	std::vector<std::string>	fWpSourceKeys;
 	std::vector<BCheckBox*>		fWpSourceChecks;
 	BListView*					fWpFolderList = nullptr;
@@ -7491,7 +7592,9 @@ private:
 		ServerConfig& srv = GetActiveConfig();
 		BMessage preview('wpvw');
 		preview.AddString("server", srv.name.c_str());
+		const bool capture = fWpCaptureCheck != nullptr && fWpCaptureCheck->Value() == B_CONTROL_ON;
 		const char* shownPicture = revert ? PictureToShow(srv)
+			: capture ? kDesktopPicture
 			: ((fWpShowCheck == nullptr || fWpShowCheck->Value() == B_CONTROL_ON) ? fWpCurrentPicture.c_str() : "");
 		preview.AddString("path", shownPicture != nullptr ? shownPicture : "");
 		preview.AddInt32("dim", revert ? srv.backgroundOpacity : (fBgOpacitySlider != nullptr ? fBgOpacitySlider->Value() : srv.backgroundOpacity));
@@ -7524,6 +7627,24 @@ private:
 		fWpAddFolderBtn->SetEnabled(folders);
 		fWpRemoveFolderBtn->SetEnabled(folders);
 		fWpRandomCheck->SetEnabled(folders);
+	}
+
+	// With "Capture desktop wallpaper" on the picture is the Desktop's: the choices of pictures have nothing to do
+	void UpdateWallpaperCapture() {
+		const bool capture = fWpCaptureCheck->Value() == B_CONTROL_ON;
+		fWpShowCheck->SetEnabled(!capture);
+		fWpOnCheck->SetEnabled(!capture);
+		for (size_t k = 0; k < fWpSourceChecks.size(); k++) fWpSourceChecks[k]->SetEnabled(!capture);
+		fWpIntervalMenu->SetEnabled(!capture);
+		fWpChangeBtn->SetEnabled(!capture && !fWpBusy);
+		fWpClearBtn->SetEnabled(!capture);
+		if (!capture) {
+			UpdateWallpaperSources(false);
+		} else {
+			fWpAddFolderBtn->SetEnabled(false);
+			fWpRemoveFolderBtn->SetEnabled(false);
+			fWpRandomCheck->SetEnabled(false);
+		}
 	}
 
 	void UpdateWallpaperStatus() {
@@ -8703,9 +8824,16 @@ SpellPopup* fSpellPopup = nullptr;
     BRect fSavedFrame = BRect(0, 0, -1, -1);          // where the window was before Fullscreen (invalid when not in it)
     window_look fSavedLook = B_DOCUMENT_WINDOW_LOOK;
     BMessageRunner* fWallpaperRunner = nullptr;
+    BMessageRunner* fDesktopRunner = nullptr;          // every second: has the Desktop's wallpaper changed?
     std::map<std::string, time_t> fWallpaperLast;     // server name -> when its picture was asked for last
     std::set<std::string> fWallpaperBusy;             // server names a picture is being got for
 public:
+    // (the Desktop's wallpaper behind the window is another part of the screen's wherever the window is)
+    virtual void FrameMoved(BPoint origin) override {
+        BWindow::FrameMoved(origin);
+        WallpaperMoved();
+    }
+
     // --- Restore flexible window border decoration masks ---
     CricketWindow() : BWindow(BRect(100, 100, 900, 600), "Cricket IRC Client", 
                         B_DOCUMENT_WINDOW, B_ASYNCHRONOUS_CONTROLS),
@@ -8722,6 +8850,12 @@ public:
         {
             BMessage tick('wptk');
             fWallpaperRunner = new BMessageRunner(BMessenger(this), &tick, 20000000);
+        }
+        // "Capture desktop wallpaper": a second's look at whether the Desktop shows another picture now (it costs nothing
+        // while no profile captures it)
+        {
+            BMessage look('dkpl');
+            fDesktopRunner = new BMessageRunner(BMessenger(this), &look, 1000000);
         }
 
         // the window cannot be made smaller than this: below it the lists, the chat and the input box have no room left
@@ -9078,6 +9212,8 @@ public:
     ~CricketWindow() {
         delete fWallpaperRunner;
         fWallpaperRunner = nullptr;
+        delete fDesktopRunner;
+        fDesktopRunner = nullptr;
         gWall.canvas = nullptr;
         gWall.below = nullptr;
         gWall.panes[0] = gWall.panes[1] = nullptr;
@@ -15688,6 +15824,11 @@ public:
         break;
       }
 
+      case 'dkpl':
+        if (gWall.capture && fCustomChatLog != nullptr)
+            fCustomChatLog->RefreshDesktopWallpaper();
+        break;
+
       case 'wptk': {
         // a profile that changes its wallpaper is due when its interval has passed, or when it has no picture (any more)
         std::vector<ServerConfig*> all;
@@ -15696,7 +15837,7 @@ public:
         const time_t now = time(nullptr);
         for (size_t i = 0; i < all.size(); i++) {
             ServerConfig* srv = all[i];
-            if (!srv->wallpaperOn || !srv->wallpaperShow || fWallpaperBusy.count(srv->name) > 0) continue;
+            if (!srv->wallpaperOn || !srv->wallpaperShow || srv->wallpaperCapture || fWallpaperBusy.count(srv->name) > 0) continue;
             const std::vector<int>& minutes = CricketWallpaper::IntervalMinutes();
             int32 at = srv->wallpaperInterval;
             if (at < 0) at = 0;
@@ -15774,7 +15915,7 @@ public:
         }
         if (fCustomChatLog != nullptr && shown != nullptr
             && BString(shown->Text()) == BString(name)) {
-            fCustomChatLog->SetBackgroundImage(target->wallpaperShow ? path : nullptr);
+            fCustomChatLog->SetBackgroundImage(target->wallpaperCapture ? kDesktopPicture : (target->wallpaperShow ? path : nullptr));
             fCustomChatLog->SetBackgroundDimming(target->backgroundOpacity);
             fCustomChatLog->Invalidate();
         }
