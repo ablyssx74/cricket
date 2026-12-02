@@ -122,19 +122,56 @@ bool isLight(const QString& path, int opacityPercent, const QColor& base)
     }
     if (!found->ok)
         return false;
+    return isLightMean(found->r, found->g, found->b, opacityPercent, base);
+}
+
+bool isLightMean(double r, double g, double b, int opacityPercent, const QColor& base)
+{
     // the picture over the base color, as the host paints it
     const double a = qBound(0, opacityPercent, 100) / 100.0;
-    const double sr = found->r * a + base.red() * (1 - a);
-    const double sg = found->g * a + base.green() * (1 - a);
-    const double sb = found->b * a + base.blue() * (1 - a);
+    const double sr = r * a + base.red() * (1 - a);
+    const double sg = g * a + base.green() * (1 - a);
+    const double sb = b * a + base.blue() * (1 - a);
     // relative luminance: above a quarter, dark text has the better contrast
     return 0.2126 * linear(sr) + 0.7152 * linear(sg) + 0.0722 * linear(sb) > 0.25;
 }
 
 }   // namespace WallpaperContrast
 
+bool WallpaperHost::desktopIsLight(int opacityPercent) const
+{
+    return !fDesktop.isNull()
+        && WallpaperContrast::isLightMean(fDesktopMean[0], fDesktopMean[1], fDesktopMean[2], opacityPercent,
+            palette().color(QPalette::Base));
+}
+
+void WallpaperHost::setDesktopImage(const QImage& screen)
+{
+    fDesktop = QPixmap::fromImage(screen);
+    // (the average color, from a small copy)
+    const QImage small = screen.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::FastTransformation).convertToFormat(QImage::Format_RGB32);
+    double sum[3] = { 0, 0, 0 };
+    for (int y = 0; y < small.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+        for (int x = 0; x < small.width(); ++x) {
+            sum[0] += qRed(row[x]);
+            sum[1] += qGreen(row[x]);
+            sum[2] += qBlue(row[x]);
+        }
+    }
+    const double n = double(small.width()) * small.height();
+    for (int i = 0; i < 3; ++i)
+        fDesktopMean[i] = n > 0 ? sum[i] / n : 0;
+    if (captures()) {
+        fImage = fDesktop;
+        update();
+    }
+}
+
 bool WallpaperHost::isLight() const
 {
+    if (captures())
+        return desktopIsLight(fOpacity);
     return !fImage.isNull() && WallpaperContrast::isLight(fPath, fOpacity, palette().color(QPalette::Base));
 }
 
@@ -158,11 +195,11 @@ void WallpaperHost::setCanvas(QWidget* canvas)
 void WallpaperHost::setWallpaper(const QString& path, int opacityPercent)
 {
     const int dimming = qBound(0, opacityPercent, 100);
-    if (path == fPath && dimming == fOpacity && (fPath.isEmpty() || !fImage.isNull()))
+    if (path == fPath && dimming == fOpacity && (fPath.isEmpty() || !fImage.isNull() || path == desktopPath()))
         return;     // the same picture again (every switch of buffer asks) costs nothing
     fPath = path;
     fOpacity = dimming;
-    fImage = path.isEmpty() ? QPixmap() : QPixmap(path);
+    fImage = path.isEmpty() ? QPixmap() : (path == desktopPath() ? fDesktop : QPixmap(path));
     fScaled = QPixmap();
     update();
 }
@@ -176,6 +213,14 @@ void WallpaperHost::paintEvent(QPaintEvent* e)
     const QRect canvas = fCanvas->geometry();
     if (canvas.isEmpty())
         return;
+    if (captures()) {
+        // the Desktop's picture, as it is: the part of it that lies under the canvas on the screen
+        p.setClipRect(canvas);
+        p.fillRect(canvas, palette().color(QPalette::Base));
+        p.setOpacity(1.0 - fOpacity / 100.0);
+        p.drawPixmap(canvas.topLeft(), fDesktop, QRect(mapToGlobal(canvas.topLeft()), canvas.size()));
+        return;
+    }
     if (fScaled.isNull() || fScaledFor != canvas.size()) {
         // (while the window is resized the picture is scaled quickly at every step, and smoothly once when the dragging pauses)
         fSmooth = fScaled.isNull();

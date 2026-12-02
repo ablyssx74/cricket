@@ -2,6 +2,7 @@
  * Cricket IRC Client - Linux port
  * Distributed under the terms of the MIT license.
  */
+#include "desktopwall.h"
 #include "mainwindow.h"
 
 #include "chatview.h"
@@ -54,6 +55,8 @@
 #include <QUrlQuery>
 #include <QVBoxLayout>
 #include <QWidgetAction>
+#include <QImage>
+#include <QMoveEvent>
 
 Q_DECLARE_METATYPE(Buffer*)
 
@@ -259,6 +262,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     fAwayPollTimer->setInterval(5 * 60 * 1000);
     connect(fAwayPollTimer, &QTimer::timeout, this, &MainWindow::pollAwayStatus);
     fAwayPollTimer->start();
+
+    // "Capture desktop wallpaper": the Desktop's picture is looked at every second (Haiku)
+    if (DesktopWallpaper::available()) {
+        fDesktopTimer = new QTimer(this);
+        fDesktopTimer->setInterval(1000);
+        connect(fDesktopTimer, &QTimer::timeout, this, [this]() { refreshDesktopWallpaper(false); });
+        fDesktopTimer->start();
+    }
 
     printStatus(fSessions.value(0), QString("--- Welcome to %1. Double-click a network to connect.").arg(AppInfo::VERSION_STRING));
 }
@@ -490,7 +501,9 @@ static QString kindColor(int kind, bool dark);
 // The picture a profile shows: none when it is switched off (its settings stay)
 static QString shownPicture(const ServerConfig& p)
 {
-    return p.wallpaperShow ? p.backgroundImagePath : QString();
+    if (!p.wallpaperShow)
+        return QString();
+    return p.wallpaperCapture && DesktopWallpaper::available() ? WallpaperHost::desktopPath() : p.backgroundImagePath;
 }
 
 // The text color the picture under the text asks for: dark over a light picture, light over a dark one, and none (the palette's
@@ -516,6 +529,8 @@ bool MainWindow::darkBackgroundFor(Session* s) const
     const ServerConfig& p = s->profile();
     const QString path = fPreviewSession == s ? fPreviewPath : shownPicture(p);
     const int opacity = fPreviewSession == s ? fPreviewOpacity : p.backgroundOpacity;
+    if (path == WallpaperHost::desktopPath())
+        return !fWallpaper->desktopIsLight(opacity);
     if (!path.isEmpty() && QFile::exists(path))
         return !WallpaperContrast::isLight(path, opacity, fWallpaper->palette().color(QPalette::Base));
     return fChat->paletteIsDark();
@@ -643,6 +658,40 @@ void MainWindow::applyTextContrast()
     }
 }
 
+// The window is moved: the Desktop's picture behind it is another part of the screen's, so the panes are painted again
+void MainWindow::moveEvent(QMoveEvent* e)
+{
+    QMainWindow::moveEvent(e);
+    if (fWallpaper && fWallpaper->captures())
+        fWallpaper->update();
+}
+
+// The Desktop's wallpaper is made again when what the Desktop shows has changed (the picture, how it is placed, the workspace, the
+// colour behind it, the screen's size). force: when the picture is about to be shown and there is none yet.
+void MainWindow::refreshDesktopWallpaper(bool force)
+{
+    if (!DesktopWallpaper::available() || !fWallpaper)
+        return;
+    if (!force && !fWallpaper->captures())
+        return;
+    const QString key = QString::fromStdString(DesktopWallpaper::key());
+    if (!force && key == fDesktopKey && fWallpaper->hasDesktopImage())
+        return;
+    int width = 0, height = 0;
+    std::vector<unsigned char> bits;
+    if (!DesktopWallpaper::render(width, height, bits))
+        return;
+    const bool wasLight = fWallpaper->captures() && fWallpaper->desktopIsLight(100);
+    fDesktopKey = key;
+    fWallpaper->setDesktopImage(QImage(bits.data(), width, height, width * 4, QImage::Format_RGB32).copy());
+    // (a picture of the other kind asks for the other text colors; the lines already in the buffer are colored for the old one)
+    if (!force && fWallpaper->captures() && fActive && fWallpaper->desktopIsLight(100) != wasLight) {
+        applyAppearance();
+        syncBufferColors(fActive);
+        fChat->setLines(fActive->lines);
+    }
+}
+
 void MainWindow::changeEvent(QEvent* e)
 {
     QMainWindow::changeEvent(e);
@@ -761,7 +810,7 @@ void MainWindow::restartWallpaperTimer(Session* s)
 {
     QTimer* t = fWallpaperTimers.value(s);
     const ServerConfig& p = s->profile();
-    if (!p.wallpaperOn || !p.wallpaperShow) {
+    if (!p.wallpaperOn || !p.wallpaperShow || p.wallpaperCapture) {
         if (t)
             t->stop();
         return;
@@ -780,7 +829,7 @@ void MainWindow::restartWallpaperTimer(Session* s)
 
 void MainWindow::advanceWallpaper(Session* s)
 {
-    if (!fSessions.contains(s) || fWallpaperBusy.contains(s) || !s->profile().wallpaperShow)
+    if (!fSessions.contains(s) || fWallpaperBusy.contains(s) || !s->profile().wallpaperShow || s->profile().wallpaperCapture)
         return;
     const ServerConfig& p = s->profile();
     Wallpaper::Settings w;
@@ -1034,6 +1083,8 @@ void MainWindow::applyAppearance()
     uf.setPointSize(p.userListFontSize);
     fUsers->setFont(uf);
     const bool hadWallpaper = fWallpaper->hasWallpaper();
+    if ((fPreviewSession == s ? fPreviewPath : shownPicture(p)) == WallpaperHost::desktopPath() && !fWallpaper->hasDesktopImage())
+        refreshDesktopWallpaper(true);
     // (while the server's settings window is open, what is chosen there shows, saved or not)
     if (fPreviewSession == s)
         fWallpaper->setWallpaper(fPreviewPath, fPreviewOpacity);

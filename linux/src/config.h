@@ -38,6 +38,7 @@ struct ServerConfig {
     int backgroundOpacity = 30;
     bool wallpaperOn = false;              // change the picture now and then
     bool wallpaperShow = true;             // the picture is shown (off: its settings stay, but nothing is drawn and none is fetched)
+    bool wallpaperCapture = false;         // show the Desktop's own wallpaper behind the panes (Haiku; saved by every client)
     QStringList wallpaperSources = {"folders"};   // any of: folders, bing, wikimedia, wallhaven, picsum, artic
     QStringList wallpaperFolders;
     int wallpaperInterval = 2;             // index into Wallpaper::intervalMinutes()

@@ -61,7 +61,9 @@ private:
     QCheckBox *fEmoticons, *fColorCodes;
     QSlider* fBgOpacity;
     QCheckBox *fWpOn, *fWpRandom, *fWpShow;
+    QCheckBox* fWpCapture = nullptr;        // "Capture desktop wallpaper" (Haiku)
     QList<QCheckBox*> fWpSources;
+    void updateWallpaperCapture();
     QGroupBox* fWpFolderBox;
     QListWidget* fWpFolders;
     QComboBox* fWpInterval;

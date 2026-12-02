@@ -37,6 +37,7 @@ add_executable(cricket
     src/mainwindow.cpp
     src/dcc.cpp
     src/wallpaper.cpp
+    src/desktopwall_haiku.cpp
     src/portmapper.cpp
     resources/resources.qrc
 )
@@ -46,7 +47,7 @@ target_link_libraries(cricket PRIVATE Qt6::Widgets Qt6::Network Threads::Threads
 
 if(HAIKU)
     # sockets live in libnetwork, the app icon and MIME type come from native resources
-    target_link_libraries(cricket PRIVATE network)
+    target_link_libraries(cricket PRIVATE network be translation)
 endif()
 
 if(CRICKET_WITH_DBUS AND Qt6DBus_FOUND)

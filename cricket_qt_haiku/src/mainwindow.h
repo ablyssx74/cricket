@@ -84,6 +84,7 @@ public:
 protected:
     void closeEvent(QCloseEvent* e) override;
     void changeEvent(QEvent* e) override;
+    void moveEvent(QMoveEvent* e) override;
     bool eventFilter(QObject* obj, QEvent* e) override;
 
 private:
@@ -184,6 +185,9 @@ private:
     QAction* fAwayAction = nullptr;
     QPointer<ChannelModesDialog> fModesDialog;
     QTimer* fAwayPollTimer = nullptr;
+    QTimer* fDesktopTimer = nullptr;      // every second: has the Desktop's wallpaper changed? ("Capture desktop wallpaper")
+    QString fDesktopKey;
+    void refreshDesktopWallpaper(bool force);
     Session* fPreviewSession = nullptr;          // the server whose settings window is open: its picture and opacity are shown as they are there
     QString fPreviewPath;
     int fPreviewOpacity = 30;
