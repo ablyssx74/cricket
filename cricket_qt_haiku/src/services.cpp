@@ -84,7 +84,7 @@ static int flattenVersion(const QString& s)
     auto m = re.match(s);
     if (!m.hasMatch())
         return 0;
-    return m.captured(1).toInt() * 10000 + m.captured(2).toInt() * 100 + m.captured(3).toInt();
+    return m.captured(1).toInt() * 1000000 + m.captured(2).toInt() * 1000 + m.captured(3).toInt();
 }
 
 void UpdateChecker::check()
