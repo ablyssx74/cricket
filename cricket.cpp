@@ -2830,6 +2830,10 @@ private:
     std::map<std::string, BBitmap*> fPictureCache;   // pictures already read, by file
     std::string fDesktopKey;                         // what the Desktop showed when its picture was made
     BBitmap* fBoxCache;              // the whole box (picture, outline, rounded corners), ready to copy
+    BBitmap* fFrameOverlay = nullptr;   // only the outline and the corners, with alpha, to lay over the picture (it does not depend on where the box lies)
+    int32    fFrameW = 0, fFrameH = 0;
+    uint32   fFrameColors = 0;
+    BBitmap* FrameOverlay(int32 w, int32 h);
     int32    fBoxW, fBoxH, fBoxDim;
     bool     fBoxLight;
     uint32   fBoxColors;
@@ -3389,6 +3393,7 @@ void CustomChatView::RewrapNewestLines(bigtime_t budget)
 CustomChatView::~CustomChatView() {
 	delete fResizeRunner;
 	delete fBoxCache;
+	delete fFrameOverlay;
 	for (auto it = fPictureCache.begin(); it != fPictureCache.end(); ++it)
 		delete it->second;
     fLines.MakeEmpty();
@@ -3918,9 +3923,15 @@ void CustomChatView::Draw(BRect updateRect) {
 
     // --- BOX MODE (Rounded Edges): the picture of the whole box, outline and corners included ---
     BBitmap* boxPicture = nullptr;
+    BBitmap* frameOverlay = nullptr;
     if (fBoxMode) {
         BRect box = Bounds();
-        boxPicture = BoxBackdrop((int32)ceilf(box.Width() + 1.0f), (int32)ceilf(box.Height() + 1.0f));
+        const int32 bw = (int32)ceilf(box.Width() + 1.0f), bh = (int32)ceilf(box.Height() + 1.0f);
+        // (the Desktop's picture: the box is not made anew at every step of a move; the picture is cut out where it lies and the outline laid over it)
+        if (gWall.capture && fBackgroundBitmap != nullptr && WallpaperActive() && !fResizing)
+            frameOverlay = FrameOverlay(bw, bh);
+        if (frameOverlay == nullptr)
+            boxPicture = BoxBackdrop(bw, bh);
     }
     bool boxStretched = false;
     if (boxPicture == nullptr && fBoxMode && fResizing && fBoxCache != nullptr) {
@@ -3938,6 +3949,12 @@ void CustomChatView::Draw(BRect updateRect) {
     if (fBackgroundBitmap == nullptr || !DrawWallpaperPart(this, updateRect, ViewWindowPos(this, updateRect.LeftTop()))) {
         SetHighColor(systemBgColor); 
         FillRect(updateRect); 
+    }
+    if (frameOverlay != nullptr && boxPicture == nullptr) {
+        SetDrawingMode(B_OP_ALPHA);
+        SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+        DrawBitmap(frameOverlay, updateRect & frameOverlay->Bounds(), updateRect & frameOverlay->Bounds());
+        SetDrawingMode(B_OP_COPY);
     }
 
 
@@ -4799,6 +4816,68 @@ void CustomChatView::SetBoxMode(bool on) {
 // The whole box as one picture: the wallpaper (dimmed) or the document color, a one pixel outline
 // and the corners rounded, so the view can fill the box and the scroll bar can show the part of
 // it under its thumb. The corners outside the curve are the panel color.
+// The box's outline and rounded corners as a picture with alpha: the same look as BoxBackdrop makes (the corners outside the curve
+// are the panel color, on it the outline, inside it the picture), but laid over the picture instead of made with it
+BBitmap* CustomChatView::FrameOverlay(int32 w, int32 h)
+{
+    if (w < 24 || h < 24) return nullptr;
+    rgb_color panel = ui_color(B_PANEL_BACKGROUND_COLOR);
+    rgb_color border = tint_color(panel, B_DARKEN_2_TINT);
+    const uint32 colors = ((uint32)panel.red << 24) ^ ((uint32)panel.green << 16) ^ ((uint32)panel.blue << 8)
+        ^ ((uint32)border.red << 18) ^ ((uint32)border.blue << 2);
+    if (fFrameOverlay != nullptr && fFrameW == w && fFrameH == h && fFrameColors == colors)
+        return fFrameOverlay;
+    delete fFrameOverlay;
+    fFrameOverlay = nullptr;
+    BBitmap* off = new BBitmap(BRect(0, 0, w - 1, h - 1), B_RGBA32);
+    if (off->InitCheck() != B_OK) {
+        delete off;
+        return nullptr;
+    }
+    uint8* bits = (uint8*)off->Bits();
+    const int32 bpr = off->BytesPerRow();
+    memset(bits, 0, (size_t)bpr * h);
+    const float radius = RoundedFrame::kRadius;
+    const int32 ri = (int32)radius;
+    auto setPixel = [&](int32 x, int32 y, float r, float g, float b, float a) {
+        uint8* p = bits + y * bpr + x * 4;
+        p[0] = (uint8)(b + 0.5f); p[1] = (uint8)(g + 0.5f); p[2] = (uint8)(r + 0.5f); p[3] = (uint8)(a * 255.0f + 0.5f);
+    };
+    for (int32 x = ri; x < w - ri; x++) {
+        setPixel(x, 0, border.red, border.green, border.blue, 1.0f);
+        setPixel(x, h - 1, border.red, border.green, border.blue, 1.0f);
+    }
+    for (int32 y = ri; y < h - ri; y++) {
+        setPixel(0, y, border.red, border.green, border.blue, 1.0f);
+        setPixel(w - 1, y, border.red, border.green, border.blue, 1.0f);
+    }
+    for (int32 corner = 0; corner < 4; corner++) {
+        for (int32 ly = 0; ly < ri; ly++) {
+            for (int32 lx = 0; lx < ri; lx++) {
+                float dx = radius - (lx + 0.5f);
+                float dy = radius - (ly + 0.5f);
+                float d = sqrtf(dx * dx + dy * dy);
+                float outer = radius - d + 0.5f;
+                float inner = radius - 1.0f - d + 0.5f;
+                outer = outer < 0.0f ? 0.0f : (outer > 1.0f ? 1.0f : outer);
+                inner = inner < 0.0f ? 0.0f : (inner > 1.0f ? 1.0f : inner);
+                // result = picture * (inner * outer) + border * ((1 - inner) * outer) + panel * (1 - outer)
+                const float keep = inner * outer;
+                const float alpha = 1.0f - keep;
+                if (alpha <= 0.0f) continue;
+                const float wb = (1.0f - inner) * outer, wp = 1.0f - outer;
+                const int32 px = (corner & 1) ? (w - 1 - lx) : lx;
+                const int32 py = (corner & 2) ? (h - 1 - ly) : ly;
+                setPixel(px, py, (border.red * wb + panel.red * wp) / alpha, (border.green * wb + panel.green * wp) / alpha,
+                    (border.blue * wb + panel.blue * wp) / alpha, alpha);
+            }
+        }
+    }
+    fFrameOverlay = off;
+    fFrameW = w; fFrameH = h; fFrameColors = colors;
+    return fFrameOverlay;
+}
+
 BBitmap* CustomChatView::BoxBackdrop(int32 w, int32 h)
 {
     if (w < 24 || h < 24) return nullptr;
