@@ -37,6 +37,8 @@ public:
     void setDesktopImage(const QImage& screen);
     bool captures() const { return fPath == desktopPath(); }
     bool hasDesktopImage() const { return !fDesktop.isNull(); }
+    // while the window is dragged where it is shown see-through, the Desktop's picture is left out (see paintEvent)
+    void setDragHidden(bool hidden);
     bool desktopIsLight(int opacityPercent) const;
     // The picture on show is light (dark text reads better over it)
     bool isLight() const;
@@ -49,6 +51,7 @@ private:
     QString fPath;
     QPixmap fImage;
     QPixmap fDesktop;       // the Desktop's picture, the size of the screen
+    bool fDragHidden = false;
     double fDesktopMean[3] = { 0, 0, 0 };
     QPixmap fScaled;        // the picture scaled to fill the canvas, made again only when the canvas changes size
     QSize fScaledFor;

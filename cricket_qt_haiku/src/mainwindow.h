@@ -185,6 +185,7 @@ private:
     QAction* fAwayAction = nullptr;
     QPointer<ChannelModesDialog> fModesDialog;
     QTimer* fAwayPollTimer = nullptr;
+    QTimer* fDragTimer = nullptr;         // a moment after the window stopped moving: the Desktop's picture comes back
     QTimer* fDesktopTimer = nullptr;      // every second: has the Desktop's wallpaper changed? ("Capture desktop wallpaper")
     QString fDesktopKey;
     void refreshDesktopWallpaper(bool force);

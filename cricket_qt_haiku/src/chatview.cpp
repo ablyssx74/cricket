@@ -168,6 +168,14 @@ void WallpaperHost::setDesktopImage(const QImage& screen)
     }
 }
 
+void WallpaperHost::setDragHidden(bool hidden)
+{
+    if (hidden == fDragHidden)
+        return;
+    fDragHidden = hidden;
+    update();
+}
+
 bool WallpaperHost::isLight() const
 {
     if (captures())
@@ -217,6 +225,8 @@ void WallpaperHost::paintEvent(QPaintEvent* e)
         // the Desktop's picture, as it is: the part of it that lies under the canvas on the screen
         p.setClipRect(canvas);
         p.fillRect(canvas, palette().color(QPalette::Base));
+        if (fDragHidden)
+            return;     // (dragged where the window is see-through: the real desktop shows through, a copy would be a second picture)
         p.setOpacity(1.0 - fOpacity / 100.0);
         p.drawPixmap(canvas.topLeft(), fDesktop, QRect(mapToGlobal(canvas.topLeft()), canvas.size()));
         return;

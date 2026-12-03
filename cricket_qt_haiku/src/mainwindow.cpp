@@ -662,8 +662,20 @@ void MainWindow::applyTextContrast()
 void MainWindow::moveEvent(QMoveEvent* e)
 {
     QMainWindow::moveEvent(e);
-    if (fWallpaper && fWallpaper->captures())
+    if (fWallpaper && fWallpaper->captures()) {
+        // dragged on a composited desktop that shows the window see-through: no copy of the Desktop in it meanwhile
+        if (DesktopWallpaper::compositedDragTransparent()) {
+            fWallpaper->setDragHidden(true);
+            if (!fDragTimer) {
+                fDragTimer = new QTimer(this);
+                fDragTimer->setSingleShot(true);
+                fDragTimer->setInterval(150);
+                connect(fDragTimer, &QTimer::timeout, this, [this]() { fWallpaper->setDragHidden(false); });
+            }
+            fDragTimer->start();
+        }
         fWallpaper->update();
+    }
 }
 
 // The Desktop's wallpaper is made again when what the Desktop shows has changed (the picture, how it is placed, the workspace, the

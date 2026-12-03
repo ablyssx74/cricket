@@ -6,6 +6,7 @@
 
 #include <Bitmap.h>
 #include <Directory.h>
+#include <File.h>
 #include <Entry.h>
 #include <FindDirectory.h>
 #include <Message.h>
@@ -171,6 +172,36 @@ static BBitmap* renderBitmap()
     delete picture;
     return screenPicture;
 }
+
+bool compositedDragTransparent()
+{
+    // (looked at again every 2 seconds at most)
+    static bigtime_t checked = 0;
+    static bool value = false;
+    if (checked != 0 && system_time() - checked < 2000000)
+        return value;
+    checked = system_time();
+    value = false;
+    BPath path;
+    if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("system/app_server/appearance") != B_OK)
+        return false;
+    BFile file(path.Path(), B_READ_ONLY);
+    BMessage settings;
+    if (file.InitCheck() != B_OK || settings.Unflatten(&file) != B_OK)
+        return false;
+    auto on = [&](const char* name) {
+        bool flag = false;
+        int32 number = 0;
+        float real = 0.0f;
+        if (settings.FindBool(name, &flag) == B_OK) return flag;
+        if (settings.FindInt32(name, &number) == B_OK) return number != 0;
+        if (settings.FindFloat(name, &real) == B_OK) return real > 0.0f;
+        return false;
+    };
+    value = on("composited desktop") && on("composited drag transparency");
+    return value;
+}
+
 
 bool render(int& width, int& height, std::vector<unsigned char>& bgra)
 {
