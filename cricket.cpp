@@ -507,6 +507,7 @@ struct SharedWallpaper {
     bool     cacheLight = false;
     bool     resizing = false;          // the window is being resized: the picture of the old size is stretched
     bool     capture = false;           // the picture is the Desktop's, as big as the screen: each part is cut from where it is on the screen
+    bool     dragHide = false;          // (capture) the window is being dragged on a composited desktop that makes it see-through then: the picture is not drawn
     uint32   serial = 0;                // changes with every new cache
     int      textMode = 0;              // 0: the text has the theme's colors; 1: the picture is light but the theme's text is
                                         // light: the text is dark; -1: the picture is dark but the theme's text is dark: light
@@ -728,8 +729,36 @@ static bool WallpaperCacheCurrent() {
     return gWall.cacheSource == gWall.source && gWall.cacheW == w && gWall.cacheH == h;
 }
 
+// A composited desktop (Appearance: composited desktop) can make a window see-through while it is dragged (composited drag
+// transparency). The window then shows the real desktop through itself, so a copy of the desktop drawn in it, a step behind
+// the window, would show as a second picture over it: the copy is left out while the window is dragged.
+static bool CompositedDragTransparent() {
+    static bigtime_t checked = 0;
+    static bool value = false;
+    if (checked != 0 && system_time() - checked < 2000000) return value;
+    checked = system_time();
+    value = false;
+    BPath path;
+    if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("system/app_server/appearance") != B_OK) return false;
+    BFile file(path.Path(), B_READ_ONLY);
+    BMessage settings;
+    if (file.InitCheck() != B_OK || settings.Unflatten(&file) != B_OK) return false;
+    auto on = [&](const char* name) {
+        bool flag = false;
+        int32 number = 0;
+        float real = 0.0f;
+        if (settings.FindBool(name, &flag) == B_OK) return flag;
+        if (settings.FindInt32(name, &number) == B_OK) return number != 0;
+        if (settings.FindFloat(name, &real) == B_OK) return real > 0.0f;
+        return false;
+    };
+    value = on("composited desktop") && on("composited drag transparency");
+    return value;
+}
+
 static bool DrawWallpaperPart(BView* target, BRect dest, BPoint windowPos, const BPoint* frameAt = nullptr) {
     if (!WallpaperActive()) return false;
+    if (gWall.capture && gWall.dragHide) return false;
     int32 w, h;
     WallpaperCanvasSize(w, h);
     if (w < 2 || h < 2) return false;
@@ -791,8 +820,13 @@ static void WallpaperMoved() {
 
 // The picture behind what a list draws (the part that is to be drawn over)
 static void PaintWallpaperBehind(BView* list, BRect updateRect) {
-    if (IsWallpaperPane(list))
-        DrawWallpaperPart(list, updateRect, ViewWindowPos(list, updateRect.LeftTop()));
+    if (!IsWallpaperPane(list)) return;
+    if (!DrawWallpaperPart(list, updateRect, ViewWindowPos(list, updateRect.LeftTop())) && gWall.capture && gWall.dragHide) {
+        // (dragged on a composited desktop that shows the window see-through: the list's own colour, no picture; its view is
+        // see-through for the picture, so nothing else would paint over what was there)
+        list->SetHighColor(ui_color(B_LIST_BACKGROUND_COLOR));
+        list->FillRect(updateRect);
+    }
 }
 
 // The background of a list row. A selected row is a rounded pill when Rounded Edges is on.
@@ -2660,6 +2694,14 @@ static void SyncBarBackdrop(BTextControl* control) {
         if (gWall.bars[i].control == control) bar = &gWall.bars[i];
     BTextView* text = bar != nullptr ? control->TextView() : nullptr;
     if (text == nullptr || control->Window() == nullptr) return;
+    if (gWall.capture && gWall.dragHide) {
+        // (dragged on a composited desktop that shows the window see-through: no picture behind the text, as without the capture)
+        text->ClearViewBitmap();
+        text->SetViewColor(ui_color(B_DOCUMENT_BACKGROUND_COLOR));
+        text->Invalidate();
+        bar->serial = 0;
+        return;
+    }
     BRect bounds = text->Bounds();
     const BPoint pos = ViewWindowPos(text, bounds.LeftTop());
     const BSize size(bounds.Width(), bounds.Height());
@@ -2679,6 +2721,9 @@ static void SyncBarBackdrop(BTextControl* control) {
             const BPoint at(pos.x + window->Frame().left, pos.y + window->Frame().top);   // the view's corner, on the screen
             const BRect where(bounds.left - at.x, bounds.top - at.y, bounds.left - at.x + picture->Bounds().Width(),
                 bounds.top - at.y + picture->Bounds().Height());
+            // (a text view paints its own background in its view colour: the picture is the background, so it has none; it
+            // had one while the window was dragged, see above)
+            text->SetViewColor(B_TRANSPARENT_COLOR);
             text->SetViewBitmap(picture, picture->Bounds(), where, B_FOLLOW_LEFT | B_FOLLOW_TOP, 0);
             bar->serial = gWall.serial; bar->dim = gWall.dim;
             bar->pos = pos; bar->size = size;
@@ -2698,6 +2743,7 @@ static void SyncBarBackdrop(BTextControl* control) {
         v->Sync();
         part->Unlock();
         if (done) {
+            text->SetViewColor(B_TRANSPARENT_COLOR);
             text->SetViewBitmap(part, part->Bounds(), BRect(bounds.left, bounds.top, bounds.left + r.right, bounds.top + r.bottom),
                 B_FOLLOW_LEFT | B_FOLLOW_TOP, 0);
             bar->serial = gWall.serial; bar->dim = gWall.dim;
@@ -8941,6 +8987,7 @@ public:
     // (the Desktop's wallpaper behind the window is another part of the screen's wherever the window is)
     virtual void FrameMoved(BPoint origin) override {
         BWindow::FrameMoved(origin);
+        gWall.dragHide = gWall.capture && CompositedDragTransparent();
         WallpaperMoved();
         // the last steps of a drag can reach the bars' text views out of order and leave a piece of the old picture:
         // everything is made anew once more when the window has been still for a moment
@@ -15944,6 +15991,7 @@ public:
       case 'wpms':
         delete fMoveSettle;
         fMoveSettle = nullptr;
+        gWall.dragHide = false;
         WallpaperMoved();
         break;
 
