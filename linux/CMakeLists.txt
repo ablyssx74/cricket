@@ -70,7 +70,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(cricket PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
+# The update window, a program of its own (it replaces the package Cricket is from).
+add_executable(cricket-update src/update_window.cpp)
+target_link_libraries(cricket-update PRIVATE Qt6::Widgets Qt6::Network)
+
 include(GNUInstallDirs)
 install(TARGETS cricket RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS cricket-update RUNTIME DESTINATION lib/cricket)
 install(FILES resources/cricket.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES resources/cricket.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

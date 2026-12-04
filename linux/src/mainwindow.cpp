@@ -22,6 +22,8 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include <QDir>
 #include <QFileDialog>
 #include <QGridLayout>
@@ -288,6 +290,25 @@ protected:
     }
 };
 
+// The update window (update_window.cpp, a program of its own): what changed, the download with its checksum, the install.
+// It sits beside the program in a build folder, in ../lib/cricket once installed. False when it is not there.
+static bool startUpdateWindow(const QString& remote)
+{
+    static const QRegularExpression number(R"(\d+\.\d+\.\d+)");
+    const QString version = number.match(remote).captured(0);
+    if (version.isEmpty())
+        return false;
+    const QString here = QCoreApplication::applicationDirPath();
+    for (const QString& program : {here + "/cricket-update", here + "/../lib/cricket/cricket-update"}) {
+        if (!QFileInfo(program).isExecutable())
+            continue;
+        return QProcess::startDetached(program, {"--name", "Cricket", "--repo", "ablyssx74/cricket",
+            "--package", "cricket-irc-git", "--tag", "v." + version, "--version", version,
+            "--running", AppInfo::VERSION_NUMBER, "--pid", QString::number(QCoreApplication::applicationPid())});
+    }
+    return false;
+}
+
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
     setWindowTitle("Cricket");
@@ -319,6 +340,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         QString text = tr("A newer version of Cricket is available! (%1)").arg(version);
         if (!fSessions.isEmpty())
             printStatus(fSessions.first(), "--- " + text);
+        if (startUpdateWindow(version))
+            return;
         // A desktop notification first; if no notification server answers,
         // show Cricket's own alert instead so the update is never missed.
         QPointer<MainWindow> self(this);
