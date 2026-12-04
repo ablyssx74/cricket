@@ -14,6 +14,7 @@
 #include <QPointer>
 
 class ChatView;
+class DesktopWallpaper;
 class WallpaperHost;
 class DccManager;
 class ChannelListDialog;
@@ -176,6 +177,8 @@ private:
 
     QSplitter* fSplitter = nullptr;
     WallpaperHost* fWallpaper = nullptr;
+    DesktopWallpaper* fDesktop = nullptr;        // "Capture desktop wallpaper" (null where it cannot be done)
+    void startDesktopWallpaper();
     QTreeWidget* fTree = nullptr;
     OverlayBar* fOverlayBars[3] = {nullptr, nullptr, nullptr};
     QLineEdit* fTopic = nullptr;

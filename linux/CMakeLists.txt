@@ -37,6 +37,7 @@ add_executable(cricket
     src/mainwindow.cpp
     src/dcc.cpp
     src/wallpaper.cpp
+    src/desktopwall.cpp
     src/portmapper.cpp
     resources/resources.qrc
 )

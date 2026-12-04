@@ -66,7 +66,8 @@ Command-line options:
 * Away status (with away-notify), nick tab-completion, input history
 * Per-server wallpaper (Wallpaper tab): pictures from your folders or from online sources (Bing, Wikimedia
   Commons, Wallhaven, Picsum Photos, Art Institute of Chicago), one picture at a time, a new one every
-  minute to day, with the picture's credit and an opacity setting. Also font sizes and timestamp interval
+  minute to day, with the picture's credit and an opacity setting. On KDE Plasma, "Capture desktop wallpaper"
+  shows the desktop's own picture in its place behind the panes, so the window looks see-through. Also font sizes and timestamp interval
 * Optional chat logging to `~/.local/share/cricket/logs`
 * Checks GitHub for new versions
 * DCC file transfers (send / receive, passive DCC, resume) and DCC CHAT, with

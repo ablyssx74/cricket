@@ -45,6 +45,7 @@ private:
     void changeWallpaperNow();
     void showWallpaperCredit();
     void previewWallpaper();
+    void updateWallpaperCapture();
     void sourcesChanged();
     QStringList wallpaperSourceKeys() const;
     void accept() override;
@@ -61,6 +62,7 @@ private:
     QCheckBox *fEmoticons, *fColorCodes;
     QSlider* fBgOpacity;
     QCheckBox *fWpOn, *fWpRandom, *fWpShow;
+    QCheckBox* fWpCapture = nullptr;      // "Capture desktop wallpaper" (KDE Plasma)
     QList<QCheckBox*> fWpSources;
     QGroupBox* fWpFolderBox;
     QListWidget* fWpFolders;

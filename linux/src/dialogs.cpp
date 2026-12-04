@@ -6,6 +6,8 @@
 
 #include "services.h"
 #include "wallpaper.h"
+#include "chatview.h"
+#include "desktopwall.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -212,6 +214,12 @@ ServerDialog::ServerDialog(const ServerConfig& profile, bool isNew, QWidget* par
     fWpShow = new QCheckBox(tr("Show the wallpaper"));
     fWpShow->setChecked(profile.wallpaperShow);
     wl->addWidget(fWpShow);
+    if (DesktopWallpaper::available()) {
+        fWpCapture = new QCheckBox(tr("Capture desktop wallpaper"));
+        fWpCapture->setToolTip(tr("Show the desktop's own wallpaper behind the panes, so the window looks see-through"));
+        fWpCapture->setChecked(profile.wallpaperCapture);
+        wl->addWidget(fWpCapture);
+    }
     fWpOn = new QCheckBox(tr("Change the wallpaper automatically"));
     fWpOn->setChecked(profile.wallpaperOn);
     wl->addWidget(fWpOn);
@@ -284,6 +292,10 @@ ServerDialog::ServerDialog(const ServerConfig& profile, bool isNew, QWidget* par
     tabs->addTab(wall, tr("Wallpaper"));
     sourcesChanged();
     showWallpaperCredit();
+    if (fWpCapture) {
+        connect(fWpCapture, &QCheckBox::toggled, this, [this](bool) { updateWallpaperCapture(); previewWallpaper(); });
+        updateWallpaperCapture();
+    }
 
     // --- Ignore & colours ---
     auto* people = new QWidget;
@@ -414,6 +426,8 @@ ServerConfig ServerDialog::result() const
     s.backgroundOpacity = fBgOpacity->value();
     s.wallpaperOn = fWpOn->isChecked();
     s.wallpaperShow = fWpShow->isChecked();
+    if (fWpCapture)
+        s.wallpaperCapture = fWpCapture->isChecked();
     s.wallpaperSources = wallpaperSourceKeys();
     s.wallpaperFolders.clear();
     for (int i = 0; i < fWpFolders->count(); ++i)
@@ -492,7 +506,24 @@ void ServerDialog::addWallpaperFolder()
 // What the Wallpaper tab has now (the picture, or none when it is not to be shown, and the opacity) is shown in the window at once
 void ServerDialog::previewWallpaper()
 {
-    emit wallpaperPreview(fWpShow->isChecked() ? fCurrentPicture : QString(), fBgOpacity->value());
+    const bool capture = fWpCapture && fWpCapture->isChecked();
+    emit wallpaperPreview(fWpShow->isChecked() ? (capture ? WallpaperHost::desktopPath() : fCurrentPicture) : QString(),
+        fBgOpacity->value());
+}
+
+// The desktop's own wallpaper is shown: the choices of a picture have nothing to do (the opacity still does)
+void ServerDialog::updateWallpaperCapture()
+{
+    const bool capture = fWpCapture && fWpCapture->isChecked();
+    fWpOn->setEnabled(!capture);
+    for (QCheckBox* box : fWpSources)
+        box->setEnabled(!capture);
+    fWpFolderBox->setEnabled(!capture);
+    fWpInterval->setEnabled(!capture);
+    fWpRandom->setEnabled(!capture);
+    fWpChangeNow->setEnabled(!capture);
+    if (!capture)
+        sourcesChanged();
 }
 
 void ServerDialog::showWallpaperCredit()

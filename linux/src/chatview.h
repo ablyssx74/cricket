@@ -15,6 +15,8 @@
 // (The average of the picture is remembered per picture and file time, so asking is cheap.)
 namespace WallpaperContrast {
 bool isLight(const QString& path, int opacityPercent, const QColor& base);
+// The same for a picture whose average color is known (0..255)
+bool isLightMean(double r, double g, double b, int opacityPercent, const QColor& base);
 }
 
 // The widget the server list, the chat and the user list lie on. It paints the wallpaper, one picture across the
@@ -27,7 +29,16 @@ public:
 
     void setCanvas(QWidget* canvas);
     void setWallpaper(const QString& path, int opacityPercent);
-    bool hasWallpaper() const { return !fImage.isNull(); }
+    bool hasWallpaper() const { return !fImage.isNull() || captures(); }
+    // The path "desktop:" stands for the desktop's own wallpaper: the picture is given by setDesktopImage, as big as the
+    // screen, and the part of it under the canvas is shown, so the window looks see-through
+    static QString desktopPath() { return QStringLiteral("desktop:"); }
+    bool captures() const { return fPath == desktopPath(); }
+    bool hasDesktopImage() const { return !fDesktop.isNull(); }
+    void setDesktopImage(const QImage& screen);
+    // Where the window's contents begin on the screen (not called: not known yet, and no picture is drawn)
+    void setDesktopPosition(const QPoint& position);
+    bool desktopIsLight(int opacityPercent) const;
     // The picture on show is light (dark text reads better over it)
     bool isLight() const;
 
@@ -38,6 +49,10 @@ private:
     QWidget* fCanvas = nullptr;
     QString fPath;
     QPixmap fImage;
+    QPixmap fDesktop;       // the desktop's picture, the size of the screen in its pixels
+    QPoint fDesktopPosition;
+    bool fHasDesktopPosition = false;
+    double fDesktopMean[3] = {0, 0, 0};
     QPixmap fScaled;        // the picture scaled to fill the canvas, made again only when the canvas changes size
     QSize fScaledFor;
     int fOpacity = 30;

@@ -16,6 +16,7 @@
 #include <QMenuBar>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QScrollBar>
 
 ChatView::ChatView(QWidget* parent) : QTextBrowser(parent)
@@ -122,19 +123,60 @@ bool isLight(const QString& path, int opacityPercent, const QColor& base)
     }
     if (!found->ok)
         return false;
+    return isLightMean(found->r, found->g, found->b, opacityPercent, base);
+}
+
+bool isLightMean(double r, double g, double b, int opacityPercent, const QColor& base)
+{
     // the picture over the base color, as the host paints it
     const double a = qBound(0, opacityPercent, 100) / 100.0;
-    const double sr = found->r * a + base.red() * (1 - a);
-    const double sg = found->g * a + base.green() * (1 - a);
-    const double sb = found->b * a + base.blue() * (1 - a);
+    const double sr = r * a + base.red() * (1 - a);
+    const double sg = g * a + base.green() * (1 - a);
+    const double sb = b * a + base.blue() * (1 - a);
     // relative luminance: above a quarter, dark text has the better contrast
     return 0.2126 * linear(sr) + 0.7152 * linear(sg) + 0.0722 * linear(sb) > 0.25;
 }
 
 }   // namespace WallpaperContrast
 
+bool WallpaperHost::desktopIsLight(int opacityPercent) const
+{
+    return !fDesktop.isNull() && WallpaperContrast::isLightMean(fDesktopMean[0], fDesktopMean[1], fDesktopMean[2],
+        opacityPercent, palette().color(QPalette::Base));
+}
+
+void WallpaperHost::setDesktopImage(const QImage& screen)
+{
+    fDesktop = QPixmap::fromImage(screen);
+    // (the average color, from a small copy)
+    const QImage small = screen.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::FastTransformation).convertToFormat(QImage::Format_RGB32);
+    double sum[3] = {0, 0, 0};
+    for (int y = 0; y < small.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+        for (int x = 0; x < small.width(); ++x) {
+            sum[0] += qRed(row[x]);
+            sum[1] += qGreen(row[x]);
+            sum[2] += qBlue(row[x]);
+        }
+    }
+    const double n = double(small.width()) * small.height();
+    for (int i = 0; i < 3; ++i)
+        fDesktopMean[i] = n > 0 ? sum[i] / n : 0;
+    update();
+}
+
+void WallpaperHost::setDesktopPosition(const QPoint& position)
+{
+    fDesktopPosition = position;
+    fHasDesktopPosition = true;
+    if (captures())
+        update();
+}
+
 bool WallpaperHost::isLight() const
 {
+    if (captures())
+        return desktopIsLight(fOpacity);
     return !fImage.isNull() && WallpaperContrast::isLight(fPath, fOpacity, palette().color(QPalette::Base));
 }
 
@@ -150,11 +192,11 @@ void WallpaperHost::setCanvas(QWidget* canvas)
 void WallpaperHost::setWallpaper(const QString& path, int opacityPercent)
 {
     const int opacity = qBound(0, opacityPercent, 100);
-    if (path == fPath && opacity == fOpacity && (fPath.isEmpty() || !fImage.isNull()))
+    if (path == fPath && opacity == fOpacity && (fPath.isEmpty() || !fImage.isNull() || captures()))
         return;     // the same picture again (every switch of buffer asks) costs nothing
     fPath = path;
     fOpacity = opacity;
-    fImage = path.isEmpty() ? QPixmap() : QPixmap(path);
+    fImage = path.isEmpty() || path == desktopPath() ? QPixmap() : QPixmap(path);
     fScaled = QPixmap();
     update();
 }
@@ -163,11 +205,24 @@ void WallpaperHost::paintEvent(QPaintEvent* e)
 {
     QPainter p(this);
     p.fillRect(e->rect(), palette().color(QPalette::Window));
-    if (fImage.isNull() || !fCanvas)
+    if (!hasWallpaper() || !fCanvas)
         return;
     const QRect canvas = fCanvas->geometry();
     if (canvas.isEmpty())
         return;
+    if (captures()) {
+        // the desktop's picture, as it is: the part of it that lies under the canvas on the screen
+        p.setClipRect(canvas);
+        p.fillRect(canvas, palette().color(QPalette::Base));
+        if (fDesktop.isNull() || !fHasDesktopPosition)
+            return;
+        const double scale = fDesktop.width() / double(qMax(1, screen()->geometry().width()));
+        const QPoint onScreen = fDesktopPosition + mapTo(window(), canvas.topLeft());
+        p.setOpacity(fOpacity / 100.0);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.drawPixmap(QRectF(canvas), fDesktop, QRectF(QPointF(onScreen) * scale, QSizeF(canvas.size()) * scale));
+        return;
+    }
     if (fScaled.isNull() || fScaledFor != canvas.size()) {
         fScaled = fImage.scaled(canvas.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
         fScaledFor = canvas.size();

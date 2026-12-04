@@ -6,6 +6,7 @@
 
 #include "chatview.h"
 #include "dcc.h"
+#include "desktopwall.h"
 #include "dialogs.h"
 #include "inputedit.h"
 #include "ircconnection.h"
@@ -570,7 +571,9 @@ static QString kindColor(int kind, bool dark);
 // The picture a profile shows: none when it is switched off (its settings stay)
 static QString shownPicture(const ServerConfig& p)
 {
-    return p.wallpaperShow ? p.backgroundImagePath : QString();
+    if (!p.wallpaperShow)
+        return QString();
+    return p.wallpaperCapture && DesktopWallpaper::available() ? WallpaperHost::desktopPath() : p.backgroundImagePath;
 }
 
 // The text color the picture under the text asks for: dark over a light picture, light over a dark one, and none (the palette's
@@ -596,6 +599,8 @@ bool MainWindow::darkBackgroundFor(Session* s) const
     const ServerConfig& p = s->profile();
     const QString path = fPreviewSession == s ? fPreviewPath : shownPicture(p);
     const int opacity = fPreviewSession == s ? fPreviewOpacity : p.backgroundOpacity;
+    if (path == WallpaperHost::desktopPath() && fWallpaper->hasDesktopImage())
+        return !fWallpaper->desktopIsLight(opacity);
     if (!path.isEmpty() && QFile::exists(path))
         return !WallpaperContrast::isLight(path, opacity, fWallpaper->palette().color(QPalette::Base));
     return fChat->paletteIsDark();
@@ -854,12 +859,32 @@ Session* MainWindow::createSession(bool custom, int index)
     return s;
 }
 
+// "Capture desktop wallpaper": from the first time it is wanted, the desktop's picture and the window's place are followed
+void MainWindow::startDesktopWallpaper()
+{
+    if (fDesktop || !DesktopWallpaper::available())
+        return;
+    fDesktop = new DesktopWallpaper(this);
+    connect(fDesktop, &DesktopWallpaper::positionChanged, this, [this]() { fWallpaper->setDesktopPosition(fDesktop->position()); });
+    connect(fDesktop, &DesktopWallpaper::pictureChanged, this, [this]() {
+        const bool had = fWallpaper->hasDesktopImage(), wasLight = fWallpaper->desktopIsLight(100);
+        fWallpaper->setDesktopImage(fDesktop->picture());
+        // (a picture of the other kind asks for the other text colors)
+        if (fWallpaper->captures() && fActive && (!had || fWallpaper->desktopIsLight(100) != wasLight)) {
+            applyAppearance();
+            syncBufferColors(fActive);
+            fChat->setLines(fActive->lines);
+        }
+    });
+    fDesktop->start();
+}
+
 // The profile's wallpaper: one picture at a time, a new one every interval (when "change automatically" is on)
 void MainWindow::restartWallpaperTimer(Session* s)
 {
     QTimer* t = fWallpaperTimers.value(s);
     const ServerConfig& p = s->profile();
-    if (!p.wallpaperOn || !p.wallpaperShow) {
+    if (!p.wallpaperOn || !p.wallpaperShow || (p.wallpaperCapture && DesktopWallpaper::available())) {
         if (t)
             t->stop();
         return;
@@ -878,7 +903,8 @@ void MainWindow::restartWallpaperTimer(Session* s)
 
 void MainWindow::advanceWallpaper(Session* s)
 {
-    if (!fSessions.contains(s) || fWallpaperBusy.contains(s) || !s->profile().wallpaperShow)
+    if (!fSessions.contains(s) || fWallpaperBusy.contains(s) || !s->profile().wallpaperShow
+        || (s->profile().wallpaperCapture && DesktopWallpaper::available()))
         return;
     const ServerConfig& p = s->profile();
     Wallpaper::Settings w;
@@ -1132,6 +1158,8 @@ void MainWindow::applyAppearance()
     uf.setPointSize(p.userListFontSize);
     fUsers->setFont(uf);
     const bool hadWallpaper = fWallpaper->hasWallpaper();
+    if ((fPreviewSession == s ? fPreviewPath : shownPicture(p)) == WallpaperHost::desktopPath())
+        startDesktopWallpaper();
     // (while the server's settings window is open, what is chosen there shows, saved or not)
     if (fPreviewSession == s)
         fWallpaper->setWallpaper(fPreviewPath, fPreviewOpacity);
