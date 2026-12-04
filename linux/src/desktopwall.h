@@ -35,14 +35,21 @@ public:
     // Where the window's contents begin on that screen; valid once hasPosition()
     QPoint position() const { return fPosition; }
     bool hasPosition() const { return fHasPosition; }
+    // KWin can show a window see-through while it is moved or resized (its "Translucency" effect). The window then shows what
+    // is really behind it, and a copy of the desktop in it would be a second picture.
+    static bool seeThroughWhileDragged();
 
 public slots:
     // From the script in KWin: "x y width height  screenX screenY screenWidth screenHeight"
     Q_SCRIPTABLE void Update(const QString& geometry);
+    // From the script too: "1" when a move or resize of the window begins, "0" when it ends
+    Q_SCRIPTABLE void Dragging(const QString& dragging);
 
 signals:
     void pictureChanged();
     void positionChanged();
+    // true while the window is dragged and shown see-through: the picture is to be left out
+    void dragHidden(bool hidden);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* e) override;
@@ -55,6 +62,7 @@ private:
 
     QWidget* fWindow;
     QTimer* fTimer = nullptr;
+    QTimer* fDragEnd = nullptr;     // a moment after a drag: KWin fades the window back in meanwhile
     QScreen* fScreen = nullptr;
     QImage fPicture;
     QString fKey;

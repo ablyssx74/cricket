@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
@@ -248,6 +249,31 @@ void DesktopWallpaper::Update(const QString& geometry)
         refresh();
 }
 
+bool DesktopWallpaper::seeThroughWhileDragged()
+{
+    QSettings kwin(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/kwinrc", QSettings::IniFormat);
+    if (!kwin.value("Plugins/translucencyEnabled", false).toBool())
+        return false;
+    return kwin.value("Effect-translucency/MoveResize", 80).toInt() < 100;     // (80 unless it was set otherwise)
+}
+
+void DesktopWallpaper::Dragging(const QString& dragging)
+{
+    if (!fDragEnd) {
+        fDragEnd = new QTimer(this);
+        fDragEnd->setSingleShot(true);
+        fDragEnd->setInterval(250);
+        connect(fDragEnd, &QTimer::timeout, this, [this]() { emit dragHidden(false); });
+    }
+    if (dragging == "1") {
+        if (!seeThroughWhileDragged())      // (asked at every drag: the effect can be turned on and off at any time)
+            return;
+        fDragEnd->stop();
+        emit dragHidden(true);
+    } else
+        fDragEnd->start();
+}
+
 // The picture is made again when what the desktop shows has changed (the settings, the picture's file, the screen)
 void DesktopWallpaper::refresh()
 {
@@ -293,10 +319,15 @@ void DesktopWallpaper::loadScript()
         "    callDBus(\"%1\", \"%2\", \"org.cricket.Geometry\", \"Update\",\n"
         "        [g.x, g.y, g.width, g.height, o.x, o.y, o.width, o.height].join(\" \"));\n"
         "}\n"
+        "function drag(state) {\n"
+        "    callDBus(\"%1\", \"%2\", \"org.cricket.Geometry\", \"Dragging\", state);\n"
+        "}\n"
         "function watch(w) {\n"
         "    if (!w || w.pid !== %3 || !w.normalWindow || w.transient) return;\n"
         "    w.clientGeometryChanged.connect(function () { send(w); });\n"
         "    w.outputChanged.connect(function () { send(w); });\n"
+        "    w.interactiveMoveResizeStarted.connect(function () { drag(\"1\"); });\n"
+        "    w.interactiveMoveResizeFinished.connect(function () { send(w); drag(\"0\"); });\n"
         "    send(w);\n"
         "}\n"
         "workspace.windowList().forEach(watch);\n"

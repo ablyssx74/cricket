@@ -173,6 +173,14 @@ void WallpaperHost::setDesktopPosition(const QPoint& position)
         update();
 }
 
+void WallpaperHost::setDragHidden(bool hidden)
+{
+    if (hidden == fDragHidden)
+        return;
+    fDragHidden = hidden;
+    update();
+}
+
 bool WallpaperHost::isLight() const
 {
     if (captures())
@@ -216,6 +224,13 @@ void WallpaperHost::paintEvent(QPaintEvent* e)
         p.fillRect(canvas, palette().color(QPalette::Base));
         if (fDesktop.isNull() || !fHasDesktopPosition)
             return;
+        if (fDragHidden) {
+            // dragged see-through: the real desktop shows through, and a copy would be a second picture. The picture's average
+            // colour takes its place, so that text chosen to be read over the picture stays readable
+            p.setOpacity(fOpacity / 100.0);
+            p.fillRect(canvas, QColor::fromRgbF(fDesktopMean[0] / 255.0, fDesktopMean[1] / 255.0, fDesktopMean[2] / 255.0));
+            return;
+        }
         const double scale = fDesktop.width() / double(qMax(1, screen()->geometry().width()));
         const QPoint onScreen = fDesktopPosition + mapTo(window(), canvas.topLeft());
         p.setOpacity(fOpacity / 100.0);

@@ -889,6 +889,7 @@ void MainWindow::startDesktopWallpaper()
         return;
     fDesktop = new DesktopWallpaper(this);
     connect(fDesktop, &DesktopWallpaper::positionChanged, this, [this]() { fWallpaper->setDesktopPosition(fDesktop->position()); });
+    connect(fDesktop, &DesktopWallpaper::dragHidden, this, [this](bool hidden) { fWallpaper->setDragHidden(hidden); });
     connect(fDesktop, &DesktopWallpaper::pictureChanged, this, [this]() {
         const bool had = fWallpaper->hasDesktopImage(), wasLight = fWallpaper->desktopIsLight(100);
         fWallpaper->setDesktopImage(fDesktop->picture());
