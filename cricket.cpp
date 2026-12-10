@@ -6599,6 +6599,38 @@ public:
                 .Add(fWpRemoveFolderBtn)
                 .AddGlue()
             .End();
+        // A screen less than 768 pixels high (a netbook's 1024 x 600) cannot hold the window as it is laid out
+        // for a desktop: the boxes of the wallpaper tab go side by side, the global settings get a tab of their
+        // own and the margins get smaller.
+        const bool compact = BScreen(this).Frame().Height() + 1 < 768;
+        if (compact) {
+            BLayoutBuilder::Group<>(wallpaperTab, B_VERTICAL, 4)
+                .SetInsets(8)
+                .AddGroup(B_HORIZONTAL, 10)
+                    .Add(fWpCaptureCheck)
+                    .Add(fWpShowCheck)
+                    .AddGlue()
+                .End()
+                .Add(fWpOnCheck)
+                .AddGroup(B_HORIZONTAL, 6, 1.0)
+                    .Add(wpSourceBox)
+                    .Add(wpFolderBox, 1.0)
+                .End()
+                .AddGroup(B_HORIZONTAL, 10)
+                    .Add(fWpIntervalMenu->CreateLabelLayoutItem())
+                    .Add(fWpIntervalMenu->CreateMenuBarLayoutItem())
+                    .Add(fWpRandomCheck)
+                    .AddGlue()
+                .End()
+                .Add(fBgOpacitySlider)
+                .AddGroup(B_HORIZONTAL, 5)
+                    .AddGroup(B_VERTICAL, 5, 0.0)
+                        .Add(fWpChangeBtn)
+                        .Add(fWpClearBtn)
+                    .End()
+                    .Add(fWpStatusView, 1.0)
+                .End();
+        } else {
         BLayoutBuilder::Group<>(wallpaperTab, B_VERTICAL, 6)
             .SetInsets(10)
             .Add(fWpCaptureCheck)
@@ -6619,6 +6651,7 @@ public:
                 .AddGlue()
             .End()
             .Add(fWpStatusView);
+        }
 
         // --- Assemble ALL Tabs into the Master Tab Container ---
         tabView->AddTab(identityTab);
@@ -6660,6 +6693,29 @@ public:
 		    .SetColumnWeight(3, 1.0f)
 		;
 		
+		if (compact) {
+			// The global settings as the last tab (the others keep their indexes)
+			BGroupView* globalTab = new BGroupView(B_VERTICAL, 5);
+			globalTab->SetName("Global");
+			messageBox->SetLabel((const char*)NULL);
+			messageBox->SetBorder(B_NO_BORDER);
+			boxGrid->SetInsets(0, 0, 0, 0);
+			BLayoutBuilder::Group<>(globalTab, B_VERTICAL, 8)
+				.SetInsets(10)
+				.Add(messageBox, 0.0)
+				.AddGlue();
+			tabView->AddTab(globalTab);
+
+			BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
+			    .SetInsets(8)
+			    .Add(titleHeader, 0.0)
+			    .Add(tabView, 1.0)
+			    .AddGroup(B_HORIZONTAL, 5)
+			        .AddGlue()
+			        .Add(cancelBtn)
+			        .Add(saveBtn)
+			    .End();
+		} else {
 		// 2. Build the Master Window layout
 		BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
 		    .SetInsets(12)
@@ -6675,6 +6731,7 @@ public:
 		        .Add(cancelBtn)
 		        .Add(saveBtn)
 		    .End();
+		}
 		
 		
 		ResizeTo(560, 420);
@@ -6685,8 +6742,37 @@ public:
         } else {
             CenterOnScreen(); 
         }
+        FitOnScreen();
     }
 
+
+    // Keeps the whole window, title tab included, inside the screen; it shrinks to its minimum size first
+    // when it is too big for the screen
+    void FitOnScreen() {
+        BRect screen = BScreen(this).Frame();
+        BRect decorator = DecoratorFrame();
+        float top = Frame().top - decorator.top;            // (the title tab above the window)
+        float border = Frame().left - decorator.left;
+        if (!decorator.IsValid() || top <= 0) {
+            top = 24;
+            border = 5;
+        }
+        // The tab view does not count its tabs in its minimum width: wide enough for all of them to be seen
+        BTabView* tabs = dynamic_cast<BTabView*>(FindView("config_tabs"));
+        if (tabs != nullptr && tabs->CountTabs() > 0)
+            tabs->SetExplicitMinSize(BSize(tabs->TabFrame(tabs->CountTabs() - 1).right + 8, B_SIZE_UNSET));
+        // (the size limits follow the layout only once the window is shown: ask the layout itself)
+        BSize minSize = GetLayout()->MinSize();
+        float width = std::max(Bounds().Width(), minSize.width);
+        float height = std::max(Bounds().Height(), minSize.height);
+        width = std::min(width, std::max(minSize.width, screen.Width() - 2 * border));
+        height = std::min(height, std::max(minSize.height, screen.Height() - top - border));
+        ResizeTo(width, height);
+        BRect frame = Frame();
+        float x = std::max(screen.left + border, std::min(frame.left, screen.right - border - frame.Width()));
+        float y = std::max(screen.top + top, std::min(frame.top, screen.bottom - border - frame.Height()));
+        MoveTo(x, y);
+    }
 
     void MessageReceived(BMessage* message) override {
     	
@@ -7059,8 +7145,12 @@ public:
                 // 1. Force the Tab View layout to select TAB 3 (Index 3 is Filters)
                 // (Assumes tabView pointer is tracked or findable via FindView)
                 BTabView* tabs = dynamic_cast<BTabView*>(FindView("config_tabs"));
-                if (tabs != nullptr) {
-                    tabs->Select(3);
+                for (int32 i = 0; tabs != nullptr && i < tabs->CountTabs(); i++) {
+                    BView* tabContent = tabs->ViewForTab(i);
+                    if (tabContent != nullptr && strcmp(tabContent->Name(), "Filters") == 0) {
+                        tabs->Select(i);
+                        break;
+                    }
                 }
 
                 // 2. Pre-fill text and snap cursor focus to the user coloring controls
