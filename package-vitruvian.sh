@@ -3,7 +3,7 @@
 # The folder it assembles the package in is left in /tmp.
 set -e
 cd "$(dirname "$0")"
-ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-1
+ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-2
 vos=$(dpkg-query -W -f='${Version}' vos)
 root=$(mktemp -d)
 chmod 755 "$root"
@@ -17,6 +17,9 @@ resattr -O -o /system/apps/cricket /system/apps/cricket || true
 mimeset -f /system/apps/cricket || true
 END
 chmod 755 "$root/DEBIAN/postinst"
+# the entry in the Deskbar's Applications menu
+mkdir -p "$root/system/data/deskbar/menu/Applications"
+ln -s /system/apps/cricket "$root/system/data/deskbar/menu/Applications/Cricket"
 cat > "$root/DEBIAN/control" <<EOC
 Package: cricket-irc
 Version: $ver
