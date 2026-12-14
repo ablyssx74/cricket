@@ -326,10 +326,26 @@ PortMapper::_ThreadLoop()
 bool
 PortMapper::_DiscoverGatewayAndLocalIP()
 {
+#ifdef __VOS__
+	// Vitruvian's network library has no GetDefaultGateway: the kernel's table has it (the line with destination 0).
+	if (FILE* routes = fopen("/proc/net/route", "r")) {
+		char line[256], name[32];
+		unsigned long destination, gateway, flags;
+		while (fgets(line, sizeof(line), routes) != NULL) {
+			if (sscanf(line, "%31s %lx %lx %lx", name, &destination, &gateway, &flags) == 4 && destination == 0
+					&& (flags & 2) != 0) {     // RTF_GATEWAY
+				_gatewayIP = ntohl((uint32_t)gateway);
+				break;
+			}
+		}
+		fclose(routes);
+	}
+#else
 	// Default gateway via Haiku's network-route API.
 	sockaddr_in gw; memset(&gw, 0, sizeof(gw));
 	if (BNetworkRoute::GetDefaultGateway(AF_INET, NULL, *(sockaddr*)&gw) == B_OK)
 		_gatewayIP = ntohl(gw.sin_addr.s_addr);
+#endif
 
 	// Local IP: ask the routing layer which source address it would use to
 	// reach the gateway (or any off-link address), via a connected UDP socket.

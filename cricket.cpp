@@ -3,6 +3,14 @@
  * All rights reserved. Distributed under the terms of the MIT license.
  */
 
+#ifdef __VOS__   // (Vitruvian's fonts have no glyphs for these)
+#define HINT_MARK ""
+#define SENT_MARK ""
+#else
+#define HINT_MARK "💡 "
+#define SENT_MARK "🚀 "
+#endif
+
 #include <aspell.h>
 #include "icons.h"
 #include "wallpaper.h"
@@ -21,14 +29,24 @@
 #include <DataIO.h>
 #include <Directory.h>
 #include <Entry.h>
+#ifndef __VOS__   // (Vitruvian has no netservices2, and nothing is sent through it)
 #include <ExclusiveBorrow.h>
+#endif
 #include <FilePanel.h>
 #include <FindDirectory.h>
 #include <Font.h>
+#ifndef __VOS__   // (Vitruvian has no netservices2, and nothing is sent through it)
 #include <HttpFields.h>
+#endif
+#ifndef __VOS__   // (Vitruvian has no netservices2, and nothing is sent through it)
 #include <HttpResult.h>
+#endif
+#ifndef __VOS__   // (Vitruvian has no netservices2, and nothing is sent through it)
 #include <HttpRequest.h>
+#endif
+#ifndef __VOS__   // (Vitruvian has no netservices2, and nothing is sent through it)
 #include <HttpSession.h>
+#endif
 #include <IconUtils.h>
 #include <InterfaceKit.h>
 #include <LayoutBuilder.h>
@@ -361,7 +379,11 @@ namespace AppInfo {
     static const char* BuildVersionString() {
         static char text[96];
         snprintf(text, sizeof(text), "Cricket IRC Client v." CRICKET_VERSION " (%s %s)",
+#ifdef __VOS__
+            "Vitruvian", "64-bit");
+#else
             access("/boot/system/data/renkuos", F_OK) == 0 ? "RenkuOS" : "Haiku", sizeof(void*) == 8 ? "64-bit" : "32-bit");
+#endif
         return text;
     }
     static const char* const VERSION_STRING = BuildVersionString();
@@ -1527,7 +1549,9 @@ static size_t CurlWriteCallback(void* contents, size_t size, size_t nmemb, void*
     return totalSize;
 }
 
+#ifndef __VOS__
 using namespace BPrivate::Network;
+#endif
 
 enum {
     MSG_TRANSLATE_LINE_QUEUE = 'TLQU',
@@ -1540,7 +1564,9 @@ class GeminiTranslationService : public BLooper {
 public:
     GeminiTranslationService() : BLooper("GeminiTranslatorEngine") 
     {
+#ifndef __VOS__
         fSession = new BHttpSession();
+#endif
         Run(); 
         if (cfg.debugEnable) printf("[GeminiDebug] Asynchronous Service successfully spawned and idling.\n");
     }
@@ -1548,7 +1574,9 @@ public:
     virtual ~GeminiTranslationService() 
     {
         Lock();
+#ifndef __VOS__
         delete fSession;
+#endif
         Quit();
     }
 
@@ -1876,7 +1904,9 @@ public:
     }
 
 private:
+#ifndef __VOS__
     BHttpSession* fSession;
+#endif
 };
 
 // Declare a single global instance pointer to track our background thread service loop
@@ -2655,6 +2685,26 @@ const float FlatScrollView::kBarWidth = 14.0f;
 
 // The server tree: tells the scroll view round it when its items change, so the scroll bar comes
 // and goes with the need for it
+#ifdef __VOS__
+// Vitruvian's BListView times a double click against system_time(), which its events' "when" does not count in, so it never
+// sees one. The events' click count is right.
+class VosListView : public BListView {
+public:
+    VosListView(const char* name) : BListView(name) {}
+
+    virtual void MouseDown(BPoint where) override {
+        BMessage* message = Window()->CurrentMessage();
+        int32 index = IndexOf(where);
+        if (message->GetInt32("clicks", 1) == 2 && (message->GetInt32("buttons", 0) & B_PRIMARY_MOUSE_BUTTON) != 0
+                && index >= 0 && index == CurrentSelection()) {
+            Invoke();
+            return;
+        }
+        BListView::MouseDown(where);
+    }
+};
+#endif
+
 class ChannelTreeView : public BOutlineListView {
 public:
     ChannelTreeView(const char* name) : BOutlineListView(name) {}
@@ -5349,7 +5399,11 @@ public:
         fServerContext = serverItem; 
         fTracker = tracker;
 
+#ifdef __VOS__
+        fListView = new VosListView("chan_list_view");
+#else
         fListView = new BListView("chan_list_view");
+#endif
         fListView->SetInvocationMessage(new BMessage('join'));
         BScrollView* scrollPane = new BScrollView("scroll_list", fListView, 0, false, true);
 
@@ -5936,7 +5990,7 @@ public:
         fGenerateCertsButton->SetEnabled(srv.useCertFP); // Only let them click it if CertFP is checked on!
 
         BStringView* certLocationNotice = new BStringView("cert_notice", 
-            "💡 (.pem, .crt, .key) files automatically stored in ~/config/settings/cricket/certs/ folder.");
+            HINT_MARK "(.pem, .crt, .key) files automatically stored in ~/config/settings/cricket/certs/ folder.");
 
 
         fAwayInput = new BTextControl("awaymsg", "AWAY Message:", cfg.awayMessage.c_str(), nullptr);
@@ -6381,7 +6435,7 @@ public:
 
         // Unified layout notice string positioned as a clean master header element
         BStringView* wildcardNotice = new BStringView("wildcard_notice", 
-            "💡 Filters support wildcards: use * for multiple characters and ? for a single character.");
+            HINT_MARK "Filters support wildcards: use * for multiple characters and ? for a single character.");
 
         // Combine all layout blocks vertically from top to bottom
         BLayoutBuilder::Group<>(filtersTab, B_VERTICAL, 8)
@@ -6487,7 +6541,7 @@ public:
 
         // 4. User Helper / Instructions Text Notice
         BStringView* studioLinkNotice = new BStringView("studio_notice", 
-            "💡 You can generate an API key for free at: https://aistudio.google.com/api-keys");
+            HINT_MARK "You can generate an API key for free at: https://aistudio.google.com/api-keys");
         
         BFont noticeFont;
         studioLinkNotice->GetFont(&noticeFont);
@@ -6646,7 +6700,9 @@ public:
 		    .SetSpacing(10.0f, 4.0f)
 
 		    .Add(fDebugEnableCheck, 0, 0, 2, 1)
+#ifndef __VOS__
 		    .Add(fShowUpdateCheck, 2, 0, 2, 1)
+#endif
 		    .Add(fEnableSpellCheck, 0, 1, 2, 1)
 		    .Add(fRoundedEdgesCheck, 2, 1, 2, 1)
 		    .Add(fSearchEngineMenu, 0, 2, 2, 1)
@@ -6968,7 +7024,7 @@ public:
                     BString alertText;
                     alertText << "Success! Generated your secure 2048-bit CertFP keypair profile for [" << serverNameToken << "].\n\n"
                               << "Clean Fingerprint: " << cleanFingerprint << "\n\n"
-                              << "🚀 Cricket has automatically dispatched the 'CERT ADD' registration command to NickServ!\n\n"
+                              << SENT_MARK "Cricket has automatically dispatched the 'CERT ADD' registration command to NickServ!\n\n"
                               << "Please click 'Save' and restart Cricket IRC for your secure certificate passport to apply completely.";
 
                     BAlert* successNotification = new BAlert("CertFP Security Setup",
@@ -9066,10 +9122,14 @@ public:
         // =========================================================================
         // AUTOMATED BACKGROUND UPDATE CHECKER THREAD INITIALIZATION
         // =========================================================================
+#ifdef __VOS__   // (Ablyss Package Manager does the updating)
+        (void)BackgroundUpdateChecker;
+#else
         thread_id updateThread = spawn_thread(BackgroundUpdateChecker, "UpdateCheckerThread", B_NORMAL_PRIORITY, this);
         if (updateThread >= 0) {
             resume_thread(updateThread);
         }
+#endif
         // =========================================================================
 
 
@@ -16332,7 +16392,11 @@ public:
                 		  << "Copyright 2026 The MIT License\n\n"
 
                           << "A multi-server IRC client built natively "
+#ifdef __VOS__
+                          << "for the Haiku Operating System, here on Vitruvian.\n\n"
+#else
                           << "for the Haiku Operating System.\n\n"
+#endif
                           << "Enjoy!";
 
                 // Instantiate a native Haiku informational dialog modal box

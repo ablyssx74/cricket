@@ -1,1 +1,4 @@
 *.version.rdef
+
+out-vitruvian/
+*.deb

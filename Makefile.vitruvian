@@ -1,0 +1,21 @@
+# Cricket on Vitruvian (make -f Makefile.vitruvian, then ./package-vitruvian.sh). Needs the curl, OpenSSL, aspell and
+# nlohmann-json development packages.
+VERSION := $(shell sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)
+OUT := out-vitruvian
+SRCS = cricket.cpp icons.cpp dcc.cpp wallpaper.cpp desktopwall.cpp portmapper/PortMapper.cpp
+OBJS = $(SRCS:%.cpp=$(OUT)/%.o)
+CXXFLAGS = -std=c++17 -O2 -w -I./compat -Iportmapper -DCRICKET_VERSION=\"$(VERSION)\" $$(pkg-config --cflags vos libcurl openssl)
+LIBS = $$(pkg-config --libs vos libcurl openssl) -laspell -lbe -lnetwork -lbnetapi -lshared -ltranslation -ltracker -lpthread
+
+all: $(OUT)/cricket
+
+$(OUT)/%.o: %.cpp VERSION
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUT)/cricket: $(OBJS) cricket.rdef VERSION
+	$(CXX) -o $@ $(OBJS) $(LIBS)
+	sed -e 's/@V_MAJOR@/$(word 1,$(subst ., ,$(VERSION)))/' -e 's/@V_MIDDLE@/$(word 2,$(subst ., ,$(VERSION)))/' \
+		-e 's/@V_MINOR@/$(word 3,$(subst ., ,$(VERSION)))/' -e 's/@VERSION@/$(VERSION)/' cricket.rdef > $(OUT)/cricket.rdef
+	rc -o $(OUT)/cricket.rsrc $(OUT)/cricket.rdef
+	xres -o $@ $(OUT)/cricket.rsrc
