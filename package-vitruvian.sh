@@ -3,7 +3,7 @@
 # The folder it assembles the package in is left in /tmp.
 set -e
 cd "$(dirname "$0")"
-ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-2
+ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-3
 vos=$(dpkg-query -W -f='${Version}' vos)
 root=$(mktemp -d)
 chmod 755 "$root"
@@ -25,7 +25,7 @@ Package: cricket-irc
 Version: $ver
 Architecture: amd64
 Maintainer: ablyssx74 <noreply@users.noreply.github.com>
-Depends: vos (= $vos), libcurl4t64, libssl3t64, libaspell15, aspell-en
+Depends: vos (>= 0.7.0+git250), vos (<< 0.8~), libcurl4t64, libssl3t64, libaspell15, aspell-en
 Section: net
 Priority: optional
 Description: Cricket, a multi-server IRC client, for Vitruvian
