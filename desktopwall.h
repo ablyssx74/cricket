@@ -17,7 +17,7 @@ namespace CricketDesktopWallpaper {
 // workspace or the screen's size does. Cheap: ask for it every second.
 std::string Key();
 
-// The Desktop as it is now, as big as the screen (the caller deletes it); nullptr when it cannot be made.
+// The Desktop as it is now, as big as all screens together (the caller deletes it); nullptr when it cannot be made.
 BBitmap* Render();
 
 }   // namespace CricketDesktopWallpaper

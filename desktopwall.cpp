@@ -17,12 +17,32 @@
 #include <OS.h>
 
 #include <algorithm>
+#include <Region.h>
+
 #include <cmath>
 #include <cstdio>
 
 namespace CricketDesktopWallpaper {
 
 namespace {
+
+// The frames of the screens, and in _desktop the part of the desktop they cover, from its top left corner: a window on any
+// screen is a place in it. (The Desktop places its picture on every screen by itself, so that is done here too.)
+const int32 kMaxScreens = 16;
+
+int32 ScreenFrames(BRect* frames, BRect* _desktop)
+{
+    BScreen screen(B_MAIN_SCREEN_ID);
+    int32 count = 0;
+    BRect desktop(0, 0, 0, 0);
+    do {
+        frames[count] = screen.Frame();
+        desktop = desktop | frames[count];
+        count++;
+    } while (count < kMaxScreens && screen.SetToNext() == B_OK);
+    *_desktop = desktop;
+    return count;
+}
 
 // how Tracker's Backgrounds preferences place the picture (the numbers it writes into "be:bgndimginfomode")
 enum { kAtOffset = 0, kCentered = 1, kScaledToFit = 2, kTiled = 3 };
@@ -101,12 +121,17 @@ std::string Key()
     time_t changed = 0;
     if (!info.path.empty())
         BEntry(info.path.c_str()).GetModificationTime(&changed);
-    const BRect frame = screen.Frame();
     char text[96];
-    snprintf(text, sizeof(text), "|%ld|%d|%g,%g|%d|%02x%02x%02x|%dx%d", (long)changed, (int)info.mode, info.offset.x,
-        info.offset.y, (int)current_workspace(), ground.red, ground.green, ground.blue, (int)frame.Width(),
-        (int)frame.Height());
-    return info.path + text;
+    snprintf(text, sizeof(text), "|%ld|%d|%g,%g|%d|%02x%02x%02x", (long)changed, (int)info.mode, info.offset.x,
+        info.offset.y, (int)current_workspace(), ground.red, ground.green, ground.blue);
+    std::string key = info.path + text;
+    BRect frames[kMaxScreens], desktop;
+    const int32 count = ScreenFrames(frames, &desktop);
+    for (int32 i = 0; i < count; i++) {
+        snprintf(text, sizeof(text), "|%g,%g,%g,%g", frames[i].left, frames[i].top, frames[i].right, frames[i].bottom);
+        key += text;
+    }
+    return key;
 }
 
 
@@ -114,8 +139,9 @@ BBitmap* Render()
 {
     const Info info = ActiveInfo();
     BScreen screen(B_MAIN_SCREEN_ID);
-    const BRect frame = screen.Frame();
-    const int32 width = (int32)frame.Width() + 1, height = (int32)frame.Height() + 1;
+    BRect frames[kMaxScreens], desktop;
+    const int32 count = ScreenFrames(frames, &desktop);
+    const int32 width = (int32)desktop.Width() + 1, height = (int32)desktop.Height() + 1;
     if (width < 2 || height < 2)
         return nullptr;
 
@@ -136,31 +162,37 @@ BBitmap* Render()
     view->SetHighColor(screen.DesktopColor(current_workspace()));
     view->FillRect(all);
     if (picture != nullptr && picture->IsValid()) {
-        const float sw = (float)width, sh = (float)height;
         const float iw = picture->Bounds().Width() + 1.0f, ih = picture->Bounds().Height() + 1.0f;
         view->SetDrawingMode(B_OP_ALPHA);
         view->SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-        if (info.mode == kCentered) {
-            const float x = floorf((sw - iw) / 2.0f), y = floorf((sh - ih) / 2.0f);
-            view->DrawBitmap(picture, BPoint(x, y));
-        } else if (info.mode == kAtOffset) {
-            view->DrawBitmap(picture, info.offset);
-        } else if (info.mode == kTiled) {
-            // (the tiles run from the centred one outwards)
-            float x0 = fmodf(floorf((sw - iw) / 2.0f), iw), y0 = fmodf(floorf((sh - ih) / 2.0f), ih);
-            if (x0 > 0) x0 -= iw;
-            if (y0 > 0) y0 -= ih;
-            for (float y = y0; y < sh; y += ih)
-                for (float x = x0; x < sw; x += iw)
-                    view->DrawBitmap(picture, BPoint(x, y));
-        } else {
-            // scaled to fit: as the Desktop draws it, the picture covers the screen, its middle in the middle
-            const float scale = std::max(sw / iw, sh / ih);
-            const float w = iw * scale, h = ih * scale;
-            const float x = (sw - w) / 2.0f, y = (sh - h) / 2.0f;
-            view->DrawBitmap(picture, picture->Bounds(), BRect(x, y, x + w - 1.0f, y + h - 1.0f),
-                B_FILTER_BITMAP_BILINEAR);
+        for (int32 i = 0; i < count; i++) {
+            const BRect here = frames[i];
+            const float sw = here.Width() + 1.0f, sh = here.Height() + 1.0f;
+            BRegion clip(here);
+            view->ConstrainClippingRegion(&clip);
+            if (info.mode == kCentered) {
+                const BPoint at(floorf((sw - iw) / 2.0f), floorf((sh - ih) / 2.0f));
+                view->DrawBitmap(picture, here.LeftTop() + at);
+            } else if (info.mode == kAtOffset) {
+                view->DrawBitmap(picture, here.LeftTop() + info.offset);
+            } else if (info.mode == kTiled) {
+                // (the tiles run from the centred one outwards)
+                float x0 = fmodf(floorf((sw - iw) / 2.0f), iw), y0 = fmodf(floorf((sh - ih) / 2.0f), ih);
+                if (x0 > 0) x0 -= iw;
+                if (y0 > 0) y0 -= ih;
+                for (float y = y0; y < sh; y += ih)
+                    for (float x = x0; x < sw; x += iw)
+                        view->DrawBitmap(picture, here.LeftTop() + BPoint(x, y));
+            } else {
+                // scaled to fit: as the Desktop draws it, the picture covers the screen, its middle in the middle
+                const float scale = std::max(sw / iw, sh / ih);
+                const float w = iw * scale, h = ih * scale;
+                const float x = here.left + (sw - w) / 2.0f, y = here.top + (sh - h) / 2.0f;
+                view->DrawBitmap(picture, picture->Bounds(), BRect(x, y, x + w - 1.0f, y + h - 1.0f),
+                    B_FILTER_BITMAP_BILINEAR);
+            }
         }
+        view->ConstrainClippingRegion(nullptr);
         view->SetDrawingMode(B_OP_COPY);
     }
     view->Sync();

@@ -252,6 +252,24 @@ static void EraseCursor(BBitmap* bitmap, const BRect& rect)
     }
 }
 
+// The frame of the screen that holds where (the main screen's if none does), and in _all the part of the desktop that all the
+// screens cover.
+static BRect ScreenFrameAt(BPoint where, BRect* _all = nullptr)
+{
+    BScreen screen(B_MAIN_SCREEN_ID);
+    BRect found = screen.Frame();
+    BRect all = found;
+    do {
+        const BRect frame = screen.Frame();
+        all = all | frame;
+        if (frame.Contains(where))
+            found = frame;
+    } while (screen.SetToNext() == B_OK);
+    if (_all != nullptr)
+        *_all = all;
+    return found;
+}
+
 static void CaptureTile(BRect region)
 {
     if (sAddTile == nullptr)
@@ -260,7 +278,9 @@ static void CaptureTile(BRect region)
     if (!screen.IsValid())
         return;
     BRect rect(floorf(region.left), floorf(region.top), ceilf(region.right), ceilf(region.bottom));
-    rect = rect & screen.Frame();
+    BRect all;
+    ScreenFrameAt(rect.LeftTop(), &all);
+    rect = rect & all;
     if (!rect.IsValid())
         return;
     BBitmap* bitmap = nullptr;
@@ -275,8 +295,7 @@ static BRect PredictRoot(BMenu* menu, BPoint where)
 {
     float width = 250, height = 300;
     menu->GetPreferredSize(&width, &height);
-    BScreen screen(B_MAIN_SCREEN_ID);
-    const BRect frame = screen.Frame();
+    const BRect frame = ScreenFrameAt(where);
     float left = std::min(where.x, frame.right + 1 - width);
     float top = std::min(where.y, frame.bottom + 1 - height);
     left = std::max(left, frame.left);
@@ -309,8 +328,7 @@ static void CaptureSubmenu(BMenu* submenu)
     submenu->GetPreferredSize(&width, &height);
     const BRect parentFrame = parent->Window()->Frame();
     const BRect row = parent->ConvertToScreen(item->Frame());
-    BScreen screen(B_MAIN_SCREEN_ID);
-    const BRect frame = screen.Frame();
+    const BRect frame = ScreenFrameAt(row.LeftTop());
     bool shiftedLeft = false;
     BMenu* grandparent = parent->Supermenu();
     if (grandparent != nullptr && dynamic_cast<BMenuBar*>(grandparent) == nullptr && grandparent->Window() != nullptr)
@@ -325,8 +343,8 @@ static void CaptureSubmenu(BMenu* submenu)
         right = parentFrame.right + 1 + width + 8;
     } else {
         float menuLeft = parentFrame.left - width - 1;
-        if (menuLeft < 0)
-            menuLeft = 6;
+        if (menuLeft < frame.left)
+            menuLeft = frame.left + 6;
         left = menuLeft - 8;
         right = std::max(parentFrame.left + 40, menuLeft + width + 8);
     }
